@@ -6,6 +6,8 @@ Prototipo de catastro urbano e interurbano para un territorio ficticio de 6 km Ã
 
 ## Abrir el visor
 
+[Abrir SmartTraffic en GitHub Pages](https://antonioapazaq1701-cmyk.github.io/smarttraffic-world/)
+
 El visor web usa React, TypeScript, Vite, Three.js, React Three Fiber y Drei. Requiere Node.js 24 para compilar. La web compilada solo requiere un navegador moderno con WebGL 2 para el modo 3D.
 
 ```powershell

@@ -420,7 +420,7 @@ class BlenderWorld:
         cameras = [
             camera("01_aerea_territorio", (length * .07, -length * .70, length * .57), (0, 0, 0), length * 1.12),
             camera("02_cenital_ortografica", (0, -0.0001, length), (0, 0, 0), max(length * 1.06, w.args.width * 1.82)),
-            camera("03_isometrica_territorio", (.75 * length, -.75 * length, .75 * length), (0, 0, 0), length * 0.98),
+            camera("03_isometrica_territorio", (.75 * length, -.75 * length, .75 * length), (0, 0, 0), (length + w.args.width) / math.sqrt(2) * 1.08),
             camera("04_barcelona", (-mid + 410, -1470, 1120), (-mid, 80, 4), max(1700, w.ymax * 1.87)),
             camera("05_manhattan", (mid - 740, -1690, 1110), (mid + 80, 130, 64), max(2140, w.ymax * 2.12)),
             camera("06_aerea_carretera", (w.edge * .14, -w.edge * .96, w.edge * .53), (0, 30, 0), w.args.gap * 1.10),
