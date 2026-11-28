@@ -1,0 +1,123 @@
+async page => {
+  const failures = [];
+  page.on('pageerror', error => failures.push(error.message));
+  page.on('response', response => { if (response.status() >= 400) failures.push(`${response.status()} ${response.url()}`); });
+  page.on('console', message => { if (/WebGL.*(?:INVALID|ERROR)/i.test(message.text())) failures.push(message.text()); });
+  const url = page.url();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  const panel = page.getByRole('complementary', { name: 'Panel catastral' });
+  const map = page.getByLabel('Mapa catastral interactivo');
+  const camera = page.getByLabel('Ubicación de la cámara');
+  const search = page.getByRole('searchbox');
+  await map.waitFor();
+  await page.getByText('Tramos viales').waitFor({ state: 'visible' });
+  await page.waitForFunction(() => Math.abs(document.querySelector('canvas')?.width ?? 0) > 400);
+  await page.screenshot({ path: '../output/playwright/visor_2d.png' });
+  const initialScale = await page.locator('.scale i').getAttribute('style');
+  await page.getByRole('button', { name: 'Acercar', exact: true }).click();
+  await page.waitForFunction(previous => document.querySelector('.scale i')?.getAttribute('style') !== previous, initialScale);
+  await page.getByRole('button', { name: 'Restablecer cámara' }).click();
+  await map.focus();
+  await map.press('ArrowRight');
+  await page.waitForFunction(() => document.querySelector('.coordinates')?.textContent !== 'X 0 mY 0 m');
+  await page.getByRole('button', { name: 'Plegar panel' }).click();
+  if (await panel.count()) throw new Error('El panel siguió abierto.');
+  await page.getByRole('button', { name: 'Abrir panel' }).click();
+  const buildings = page.getByRole('switch', { name: 'Edificios', exact: true });
+  await buildings.uncheck();
+  if (await buildings.isChecked()) throw new Error('La capa Edificios no se desactivó.');
+  const catalogue = await (await page.request.get(new URL('datasets/buildings.json', url).href)).json();
+  const buildingId = catalogue[0].id;
+  await search.fill(buildingId);
+  await search.press('Enter');
+  await panel.getByText(buildingId, { exact: true }).waitFor();
+  if (!await buildings.isChecked()) throw new Error('La búsqueda no recuperó la capa del resultado.');
+  await search.fill('INT-E-02');
+  await search.press('Enter');
+  await panel.getByText('INT-E-02', { exact: true }).waitFor();
+  await panel.getByText('Hacia Manhattan', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Barcelona', exact: true }).click();
+  if (await camera.inputValue() !== 'barcelona') throw new Error('El acceso rápido no cambió la cámara.');
+  await page.getByRole('button', { name: 'Quitar selección' }).click();
+  await page.getByRole('button', { name: 'Cómo usar el visor' }).click();
+  await page.getByRole('dialog').waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+  const t0 = Date.now();
+  await page.getByRole('button', { name: 'Escena 3D' }).click();
+  await page.locator('.scene3d[data-ready="true"] canvas').waitFor({ timeout: 45000 });
+  const overviewLoadMs = Date.now() - t0;
+  await camera.selectOption('central-park');
+  await page.getByLabel('Orientación de cámara').selectOption('top');
+  await page.getByLabel('Calidad gráfica').selectOption('low');
+  await page.waitForTimeout(900);
+  const canvas = await page.locator('.scene3d canvas').boundingBox();
+  if (!canvas) throw new Error('No existe el lienzo WebGL.');
+  await page.mouse.click(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+  await panel.getByText('Parque Central', { exact: true }).waitFor();
+  const parkId = await panel.locator('dd.code').textContent();
+  await page.getByRole('button', { name: 'Mapa 2D' }).click();
+  await panel.getByText(parkId, { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Escena 3D' }).click();
+  await page.locator('.scene3d[data-ready="true"] canvas').waitFor();
+  const network = await (await page.request.get(new URL('datasets/road_network.json', url).href)).json();
+  const roadId = network.edges.find(r => r.region === 'CITY_MANHATTAN' && r.type === 'street' && r.length > 100).id;
+  const towerId = catalogue.find(b => b.id.startsWith('MHT-') && b.floors > 35).id;
+  for (const id of [roadId, towerId]) {
+    await search.fill(id);
+    await search.press('Enter');
+    await panel.getByText(id, { exact: true }).waitFor();
+    await page.waitForTimeout(900);
+    await page.getByRole('button', { name: 'Quitar selección' }).click();
+    await page.mouse.click(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+    await panel.getByText(id, { exact: true }).waitFor();
+  }
+  await camera.selectOption('manhattan');
+  await page.getByLabel('Orientación de cámara').selectOption('orbital');
+  await page.getByLabel('Calidad gráfica').selectOption('high');
+  await page.locator('.scene3d[data-ready="true"] canvas').waitFor();
+  await page.waitForTimeout(1350);
+  await page.screenshot({ path: '../output/playwright/visor_3d.png' });
+  await camera.selectOption('panorama');
+  await page.waitForTimeout(900);
+  const renderer = await page.locator('.scene3d canvas').evaluate(el => {
+    const gl = el.getContext('webgl2');
+    const ext = gl?.getExtension('WEBGL_debug_renderer_info');
+    return ext && gl ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl?.getParameter(gl.RENDERER) ?? null;
+  });
+  if (!renderer) throw new Error('No se obtuvo un contexto WebGL 2.');
+  await page.screenshot({ path: '../output/playwright/visor_panorama.png' });
+  await page.getByLabel('Calidad gráfica').selectOption('medium');
+  const samples = page.evaluate(async () => {
+    const deltas = [];
+    const start = performance.now();
+    let previous = await new Promise(resolve => requestAnimationFrame(resolve));
+    while (previous - start < 740) {
+      const now = await new Promise(resolve => requestAnimationFrame(resolve));
+      deltas.push(now - previous);
+      previous = now;
+    }
+    return deltas;
+  });
+  await camera.selectOption('world');
+  const deltas = (await samples).sort((a, b) => a - b);
+  const metrics = { framesSampled: deltas.length, medianTransitionFrameMs: +deltas[Math.floor(deltas.length * 0.5)].toFixed(1),
+    p90TransitionFrameMs: +deltas[Math.floor(deltas.length * 0.9)].toFixed(1) };
+
+  const mobile = await page.context().newPage();
+  mobile.on('pageerror', error => failures.push(error.message));
+  await mobile.setViewportSize({ width: 390, height: 844 });
+  await mobile.goto(url, { waitUntil: 'domcontentloaded' });
+  await mobile.getByLabel('Mapa catastral interactivo').waitFor();
+  await mobile.getByRole('button', { name: 'Abrir panel' }).waitFor();
+  await mobile.screenshot({ path: '../output/playwright/visor_movil.png' });
+  await mobile.getByRole('button', { name: 'Abrir panel' }).click();
+  await mobile.getByRole('button', { name: 'Manhattan', exact: true }).click();
+  if (await mobile.getByRole('complementary').count()) throw new Error('El panel móvil no se plegó tras la navegación.');
+  if (await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('La interfaz móvil desborda horizontalmente.');
+  await mobile.close();
+  if (failures.length) throw new Error(failures.join('\n'));
+  return { overviewLoadMs, renderer, ...metrics, parkId, roadId, towerId };
+}

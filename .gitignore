@@ -1,0 +1,7 @@
+__pycache__/
+*.blend1
+web/node_modules/
+web/dist/
+web/.playwright-cli/
+.playwright-cli/
+.local/
