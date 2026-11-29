@@ -3,15 +3,16 @@ import { Canvas, events, useFrame, useThree, type RootState, type ThreeEvent } f
 import { Line, OrbitControls, type OrbitControlsProps } from '@react-three/drei';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { Color, DirectionalLight, LinearToneMapping, Material, Mesh, Object3D, OrthographicCamera, PerspectiveCamera, Texture, Vector3 } from 'three';
+import { Color, DirectionalLight, DynamicDrawUsage, InstancedMesh, LinearToneMapping, Material, Matrix4, Mesh, Object3D, OrthographicCamera, PerspectiveCamera, Texture, Vector3 } from 'three';
 import { asset, featureLayer, fitScale, hit, type World, type Location, type Layers, type Selection, type ViewAction, type Viewport, type Orientation, type Quality, type Region, type Layer } from './data';
 import type { ElementRef } from 'react';
+import type { TrafficClock, Vehicle } from './traffic';
 
-type Props = { world: World; location: Location; layers: Layers; selection?: Selection; action?: ViewAction; orientation: Orientation; quality: Quality;
+type Props = { world: World; location: Location; layers: Layers; selection?: Selection; action?: ViewAction; orientation: Orientation; quality: Quality; traffic: TrafficClock;
   onSelect: (item?: Selection) => void; onViewport: (viewport: Viewport) => void; onFallback: () => void };
 
 type Model = { scene: Object3D; roots: { object: Object3D; layer: Layer; region: Region }[]; users: number; retired: boolean; disposed: boolean };
-const modelFiles: Record<Region, string> = { CITY_BARCELONA: 'barcelona', CITY_MANHATTAN: 'manhattan', INTERURBAN_ZONE: 'landscape' };
+const modelFiles: Record<Region, string> = { CITY_BARCELONA: 'barcelona', CITY_MANHATTAN: 'manhattan', CITY_MADRID: 'madrid', INTERURBAN_ZONE: 'landscape' };
 const dprLimits = { low: 1, medium: 1.35, high: 1.85 } as const;
 
 function dispose(scene: Object3D) {
@@ -68,13 +69,17 @@ function useModel(name?: string) {
   return result?.name === name && !result?.model?.retired ? result : undefined;
 }
 
-function ModelLayer({ model, layers, hidden }: { model: Model; layers: Layers; hidden?: Region }) {
-  const invalidate = useThree(s => s.invalidate);
-  const gl = useThree(s => s.gl);
+function useModelReference(model: Model) {
   useLayoutEffect(() => {
     model.users += 1;
     return () => { model.users -= 1; releaseUnused(model); };
   }, [model]);
+}
+
+function ModelLayer({ model, layers, hidden }: { model: Model; layers: Layers; hidden?: Region }) {
+  const invalidate = useThree(s => s.invalidate);
+  const gl = useThree(s => s.gl);
+  useModelReference(model);
   useLayoutEffect(() => {
     for (const { object, layer, region } of model.roots) {
       object.visible = layers[layer] && (region !== hidden || (region === 'INTERURBAN_ZONE' && layer === 'roads'));
@@ -85,6 +90,76 @@ function ModelLayer({ model, layers, hidden }: { model: Model; layers: Layers; h
     return () => { gl.shadowMap.needsUpdate = true; };
   }, [model, layers, hidden, invalidate, gl]);
   return model.retired ? null : <primitive object={model.scene} dispose={null} />;
+}
+
+function VehicleInstances({ model, clock, vehicles, quality }: { model: Model; clock: TrafficClock; vehicles: Vehicle[]; quality: Quality }) {
+  useModelReference(model);
+  const invalidate = useThree(s => s.invalidate);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const batches = useMemo(() => {
+    const group = new Object3D();
+    const byVehicle = new Map<string, { index: number; parts: { mesh: InstancedMesh; relative: Matrix4 }[] }>();
+    const parts: InstancedMesh[] = [];
+    if (model.retired) return { group, byVehicle, parts };
+    const color = new Color();
+    model.scene.updateMatrixWorld(true);
+    for (const item of model.scene.children) {
+      const kind = item.userData.model_id;
+      const fleet = vehicles.filter(vehicle => vehicle.model === kind);
+      if (!fleet.length) continue;
+      const inverse = item.matrixWorld.clone().invert();
+      const instances: { mesh: InstancedMesh; relative: Matrix4 }[] = [];
+      item.traverse(node => {
+        if (!(node instanceof Mesh)) return;
+        const mesh = new InstancedMesh(node.geometry, node.material, fleet.length);
+        mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+        mesh.frustumCulled = false;
+        mesh.receiveShadow = true;
+        const material = Array.isArray(node.material) ? node.material[0] : node.material;
+        if (material.name === 'Vehicle Body') fleet.forEach((vehicle, index) => mesh.setColorAt(index, color.set(vehicle.color)));
+        const relative = new Matrix4().multiplyMatrices(inverse, node.matrixWorld);
+        group.add(mesh);
+        parts.push(mesh);
+        instances.push({ mesh, relative });
+      });
+      fleet.forEach((vehicle, index) => byVehicle.set(vehicle.id, { index, parts: instances }));
+    }
+    return { group, byVehicle, parts };
+  }, [model, vehicles]);
+  const transform = useMemo(() => new Object3D(), []);
+  const matrix = useMemo(() => new Matrix4(), []);
+  const interval = quality === 'low' ? 1000 / 24 : quality === 'high' ? 1000 / 45 : 1000 / 30;
+  useLayoutEffect(() => {
+    const release = clock.subscribe(invalidate);
+    invalidate();
+    return () => {
+      release();
+      clearTimeout(timer.current);
+      timer.current = undefined;
+      for (const batch of batches.parts) batch.dispose();
+    };
+  }, [batches, clock, invalidate]);
+  useFrame(() => {
+    const now = performance.now();
+    clock.each(now, (vehicle, _, [x, y, z, heading]) => {
+      const item = batches.byVehicle.get(vehicle.id);
+      if (!item) return;
+      transform.position.set(x, z, -y);
+      transform.rotation.y = heading;
+      transform.updateMatrix();
+      for (const { mesh, relative } of item.parts) {
+        mesh.setMatrixAt(item.index, matrix.multiplyMatrices(transform.matrix, relative));
+      }
+    });
+    for (const mesh of batches.parts) mesh.instanceMatrix.needsUpdate = true;
+    if (clock.playing && !timer.current) {
+      timer.current = setTimeout(() => {
+        timer.current = undefined;
+        if (clock.playing) invalidate();
+      }, interval);
+    }
+  });
+  return model.retired ? null : <primitive object={batches.group} dispose={null} />;
 }
 
 function visible(node: Object3D) {
@@ -115,6 +190,7 @@ function CameraRig({ location, orientation, action, quality, onView }: Pick<Prop
   const light = useRef<DirectionalLight>(null);
   const target = useMemo(() => new Object3D(), []);
   const last = useRef({ time: 0, shadowX: Infinity, shadowZ: Infinity, radius: 0 });
+  const lastView = useRef<Viewport | undefined>(undefined);
   const animation = useRef<{ from: Vector3; targetFrom: Vector3; to: Vector3; targetTo: Vector3; zoom: number; startZoom: number; start: number; duration: number } | null>(null);
   const made = useRef(false);
   const priorCamera = useRef<typeof camera>(camera);
@@ -175,7 +251,7 @@ function CameraRig({ location, orientation, action, quality, onView }: Pick<Prop
       return;
     }
     if ((action.type === 'pan' || action.type === 'focus') && action.point) {
-      const next = toThree(action.point[0], action.point[1], action.type === 'focus' ? 5 : current.y);
+      const next = toThree(action.point[0], action.point[1], action.type === 'focus' ? action.elevation ?? 5 : current.y);
       let offset = camera.position.clone().sub(current);
       let zoom = camera.zoom;
       if (action.span) {
@@ -212,10 +288,13 @@ function CameraRig({ location, orientation, action, quality, onView }: Pick<Prop
     }
     const distance = camera.position.distanceTo(ctl.target);
     const metresPerPixel = camera instanceof OrthographicCamera ? 1 / camera.zoom : 2 * distance * Math.tan(44 * Math.PI / 360) / Math.max(1, s.size.height);
-    if (now - last.current.time > 45 || !animation.current) {
+    const was = lastView.current;
+    const bearing = (Math.atan2(camera.position.x - ctl.target.x, camera.position.z - ctl.target.z) * 180 / Math.PI + 360) % 360;
+    if ((!animation.current || now - last.current.time > 45) && (!was || Math.abs(was.x - ctl.target.x) > .25 || Math.abs(was.y + ctl.target.z) > .25
+        || Math.abs(metresPerPixel - was.metresPerPixel) > .004 || Math.abs(bearing - was.bearing) > .2 || was.width !== s.size.width || was.height !== s.size.height)) {
       last.current.time = now;
-      const bearing = (Math.atan2(camera.position.x - ctl.target.x, camera.position.z - ctl.target.z) * 180 / Math.PI + 360) % 360;
-      onView({ x: ctl.target.x, y: -ctl.target.z, metresPerPixel, width: s.size.width, height: s.size.height, bearing });
+      lastView.current = { x: ctl.target.x, y: -ctl.target.z, metresPerPixel, width: s.size.width, height: s.size.height, bearing };
+      onView(lastView.current);
     }
     const sun = light.current;
     if (sun && quality !== 'low') {
@@ -252,7 +331,7 @@ class SceneBoundary extends Component<{ children: ReactNode; fallback: ReactNode
 }
 
 function SelectionOutline({ item }: { item: Selection }) {
-  const points = [...item.polygon, item.polygon[0]].map(p => toThree(p[0], p[1], item.kind === 'road' ? (p[2] ?? 0.35) + 0.18 : item.kind === 'building' ? item.base + 1.0 : 0.82));
+  const points = [...item.polygon, item.polygon[0]].map(p => toThree(p[0], p[1], item.kind === 'road' ? (p[2] ?? 0.35) + 0.18 : item.kind === 'building' ? item.base + 1.0 : item.elevation + 0.25));
   return <Line points={points} color="#1e5a48" lineWidth={2.6} depthWrite={false} renderOrder={5} toneMapped={false} />;
 }
 
@@ -260,18 +339,22 @@ export default function Scene3D(props: Props) {
   const [detail, setDetail] = useState<Region>();
   const overview = useModel('world_overview');
   const activeDetail = useModel(detail ? modelFiles[detail] : undefined);
+  const vehicleAsset = useModel(props.layers.vehicles ? 'vehicles' : undefined);
   const detailRef = useRef<Region | undefined>(undefined);
 
   const shareViewport = (v: Viewport) => {
     props.onViewport(v);
     const span = v.width * v.metresPerPixel;
-    const edge = props.world.metadata.dimensions.urbanGap / 2;
     const limit = props.quality === 'low' ? 1250 : props.quality === 'medium' ? 3200 : 4200;
     const existing = detailRef.current;
     let next: Region | undefined;
     if (span < limit * (existing ? 1.10 : 1)) {
-      next = v.x < -edge - 50 ? 'CITY_BARCELONA' : v.x > edge + 50 || (props.location.id === 'panorama' && v.x > 0)
-        ? 'CITY_MANHATTAN' : span < 1700 ? 'INTERURBAN_ZONE' : undefined;
+      const city = props.world.regions.find(region => {
+        if (!region.urbanBounds) return false;
+        const [a, b, c, d] = region.urbanBounds;
+        return v.x > a - 65 && v.x < c + 65 && v.y > b - 100 && v.y < d + 100;
+      });
+      next = city?.id ?? ((props.location.id === 'panorama' && v.x > 0) ? 'CITY_MANHATTAN' : span < 1700 ? 'INTERURBAN_ZONE' : undefined);
     }
     if (next !== detailRef.current) { detailRef.current = next; setDetail(next); }
   };
@@ -283,7 +366,7 @@ export default function Scene3D(props: Props) {
       let object: Object3D | null = intersection.object;
       while (object && !object.userData.layer) object = object.parent;
       const layer = object?.userData.layer;
-      const kind = ({ buildings: 'building', roads: 'road', parks: 'park' } as const)[layer as 'buildings' | 'roads' | 'parks'];
+      const kind = ({ buildings: 'building', roads: 'road', parks: 'park', landmarks: 'landmark', terrain: 'landmark' } as const)[layer as 'buildings' | 'roads' | 'parks' | 'landmarks' | 'terrain'];
       if (kind) {
         const item = hit(props.world, intersection.point.x, -intersection.point.z, props.layers, 1.2, kind);
         if (item) { event.stopPropagation(); props.onSelect(item); return; }
@@ -296,7 +379,7 @@ export default function Scene3D(props: Props) {
   };
 
   return <SceneBoundary fallback={fallback}>
-    <div className="scene3d" aria-label="Modelo territorial interactivo" data-ready={Boolean(overview?.model)}>
+    <div className="scene3d" aria-label="Modelo territorial interactivo" data-ready={Boolean(overview?.model)} data-vehicles-ready={Boolean(vehicleAsset?.model)}>
       <Canvas frameloop="demand" dpr={[1, dprLimits[props.quality]]} gl={{ antialias: true, logarithmicDepthBuffer: true, powerPreference: 'default', toneMapping: LinearToneMapping }}
         shadows={props.quality !== 'low'} events={filteredEvents} fallback={fallback} onCreated={({ gl }) => { gl.shadowMap.autoUpdate = false; }}
         onPointerMissed={(event) => { if (event.button === 0) props.onSelect(); }}>
@@ -307,12 +390,14 @@ export default function Scene3D(props: Props) {
           {overview?.model && <ModelLayer model={overview.model} layers={props.layers} hidden={activeDetail?.model ? detail : undefined} />}
           {activeDetail?.model && <ModelLayer model={activeDetail.model} layers={props.layers} />}
         </group>
+        {vehicleAsset?.model && <VehicleInstances model={vehicleAsset.model} clock={props.traffic} vehicles={props.world.traffic.vehicles} quality={props.quality} />}
         {props.selection && props.layers[featureLayer[props.selection.kind]] && <SelectionOutline item={props.selection} />}
       </Canvas>
       {overview?.error && fallback}
       {!overview && <div className="stage-message" role="status"><span className="spinner" />Cargando modelo 3D</div>}
       {overview?.model && detail && !activeDetail && <div className="detail-status" role="status"><span className="spinner" /> Cargando detalle</div>}
       {activeDetail?.error && <div className="detail-status" role="status">Vista general disponible</div>}
+      {vehicleAsset?.error && <div className="detail-status traffic-error" role="status">No se pudieron cargar los vehículos</div>}
     </div>
   </SceneBoundary>;
 }

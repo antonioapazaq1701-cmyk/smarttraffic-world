@@ -1,21 +1,29 @@
+import type { TrafficData } from './traffic';
+
 export type XY = [number, number];
 export type XYZ = [number, number, number];
 export type Point = XY | XYZ;
 export type Bounds = [number, number, number, number];
-export type Region = 'CITY_BARCELONA' | 'CITY_MANHATTAN' | 'INTERURBAN_ZONE';
-export type Layer = 'terrain' | 'roads' | 'sidewalks' | 'buildings' | 'parks' | 'vegetation';
+export type Region = 'CITY_BARCELONA' | 'CITY_MANHATTAN' | 'CITY_MADRID' | 'INTERURBAN_ZONE';
+export type Layer = 'terrain' | 'roads' | 'sidewalks' | 'buildings' | 'parks' | 'vegetation' | 'vehicles' | 'landmarks';
 export type Layers = Record<Layer, boolean>;
-export type LocationId = 'world' | 'barcelona' | 'manhattan' | 'highway' | 'central-park' | 'diagonal' | 'panorama';
-export type Location = { id: LocationId; name: string; target: XYZ; span: number };
+export type LocationId = 'world' | 'barcelona' | 'manhattan' | 'madrid' | 'highway' | 'central-park' | 'retiro' | 'glorieta' | 'diagonal' | 'panorama'
+  | 'lake' | 'islands' | 'bridge' | 'lookout' | 'tunnel' | 'camp' | 'bernabeu';
+export type Location = { id: LocationId; name: string; target: XYZ; span: number; verticalSpan?: number };
 export type Feature = { id: string; region: Region; polygon: Point[] };
 export type Building = Feature & { blockId: string; floors: number; height: number; base: number; style: string; color: string; area: number; kind: 'building' };
-export type Road = Feature & { name: string; start: string; end: string; geometry: XYZ[]; width: number; length: number; lanes: number; type: 'street' | 'avenue' | 'highway' | 'connector'; direction: 'both' | 'eastbound' | 'westbound'; connections: string[]; kind: 'road' };
-export type Park = Feature & { name: string; blockId: string; type: 'plaza' | 'park' | 'central'; paths: { geometry: XYZ[]; width: number }[]; water: Point[]; area: number; kind: 'park' };
-export type Selection = Building | Road | Park;
+export type Road = Feature & { name: string; start: string; end: string; geometry: XYZ[]; width: number; length: number; lanes: number;
+  type: 'street' | 'avenue' | 'highway' | 'connector' | 'roundabout'; direction: 'both' | 'eastbound' | 'westbound' | 'northbound' | 'southbound' | 'counterclockwise';
+  destination?: Region; structureId?: string; connections: string[]; kind: 'road' };
+export type Park = Feature & { name: string; blockId: string; type: 'plaza' | 'park' | 'central' | 'retreat'; paths: { geometry: XYZ[]; width: number }[]; water: Point[]; area: number; elevation: number; kind: 'park' };
+type LandmarkType = 'lake' | 'river' | 'stadium' | 'mountain' | 'lookout' | 'tunnel' | 'bridge' | 'boat' | 'pier' | 'islands';
+export type Landmark = Feature & { kind: 'landmark'; featureType: LandmarkType; name: string; elevation: number; area: number;
+  center?: XY; dimensions?: XY; style?: string; geometry?: XYZ[]; islands?: [number, number, number, number][]; roadIds?: string[] };
+export type Selection = Building | Road | Park | Landmark;
 export type Node = { id: string; region: Region; coordinates: XYZ; type: string };
 export type Landscape = { terrainVertices: XYZ[]; terrain: [number, number, number, number][]; features: { id: string; layer: 'median' | 'shoulders' | 'connections' | 'trails'; polygon: XYZ[] }[]; trees: [Region, number, number, number, number, number][]; palette: string[] };
 export type Viewport = { x: number; y: number; metresPerPixel: number; width: number; height: number; bearing: number };
-export type ViewAction = { id: number; type: 'zoom-in' | 'zoom-out' | 'reset' | 'north' | 'focus' | 'pan'; point?: XY; span?: number };
+export type ViewAction = { id: number; type: 'zoom-in' | 'zoom-out' | 'reset' | 'north' | 'focus' | 'pan'; point?: XY; span?: number; elevation?: number };
 export type Orientation = 'orbital' | 'iso' | 'top';
 export type Quality = 'low' | 'medium' | 'high';
 export type World = {
@@ -23,19 +31,23 @@ export type World = {
   buildings: Building[];
   parks: Park[];
   blocks: Feature[];
-  regions: (Feature & { id: Region; name: string; bounds: Bounds; urbanBounds?: Bounds })[];
-  metadata: { seed: number; bounds: Bounds; dimensions: { length: number; width: number; urbanGap: number }; locations: Location[] };
+  regions: (Feature & { id: Region; name: string; bounds: Bounds; urbanBounds?: Bounds; urbanPolygon?: XY[] })[];
+  metadata: { seed: number; bounds: Bounds; outline: XY[]; dimensions: { length: number; width: number; northernWidth: number; urbanGap: number }; locations: Location[] };
   landscape: Landscape;
+  traffic: TrafficData;
+  landmarks: Landmark[];
   lookup: Map<string, Selection>;
   spatial: Map<string, Selection[]>;
 };
 
-export const regionNames: Record<Region, string> = { CITY_BARCELONA: 'Barcelona', CITY_MANHATTAN: 'Manhattan', INTERURBAN_ZONE: 'Corredor interurbano' };
-export const roadTypes = { street: 'Calle', avenue: 'Avenida', highway: 'Carretera', connector: 'Acceso urbano' };
+export const regionNames: Record<Region, string> = { CITY_BARCELONA: 'Barcelona', CITY_MANHATTAN: 'Manhattan', CITY_MADRID: 'Madrid', INTERURBAN_ZONE: 'Corredor interurbano' };
+export const roadTypes = { street: 'Calle', avenue: 'Avenida', highway: 'Carretera', connector: 'Acceso urbano', roundabout: 'Glorieta' };
 export const number = new Intl.NumberFormat('es-PE', { maximumFractionDigits: 1 });
-export const asset = (path: string) => `${import.meta.env.BASE_URL}${path}`;
-export const layersDefault: Layers = { terrain: true, roads: true, sidewalks: true, buildings: true, parks: true, vegetation: true };
-export const featureLayer = { building: 'buildings', road: 'roads', park: 'parks' } as const;
+export const asset = (path: string) => `${import.meta.env.BASE_URL}${path}?v=3`;
+export const layersDefault: Layers = { terrain: true, roads: true, sidewalks: true, buildings: true, parks: true, vegetation: true, vehicles: true, landmarks: true };
+export const featureLayer = { building: 'buildings', road: 'roads', park: 'parks', landmark: 'landmarks' } as const;
+export const landmarkTypes: Record<LandmarkType, string> = { lake: 'Lago', river: 'Río', stadium: 'Estadio', mountain: 'Montaña', lookout: 'Parque mirador',
+  tunnel: 'Túnel de doble tubo', bridge: 'Puente', boat: 'Lancha', pier: 'Embarcadero', islands: 'Islas flotantes' };
 
 export function polygonBounds(points: Point[]): Bounds {
   const xs = points.map(p => p[0]);
@@ -79,17 +91,20 @@ async function json<T>(name: string): Promise<T> {
 }
 
 export async function loadWorld(): Promise<World> {
-  const [network, buildings, parks, blocks, regions, metadata, landscape] = await Promise.all([
+  const [network, buildings, parks, blocks, regions, metadata, landscape, traffic, landmarks] = await Promise.all([
     json<{ nodes: Node[]; edges: Omit<Road, 'kind'>[] }>('road_network'), json<Omit<Building, 'kind'>[]>('buildings'),
     json<Omit<Park, 'kind'>[]>('parks'), json<World['blocks']>('blocks'), json<World['regions']>('regions'),
-    json<World['metadata']>('world_metadata'), json<Landscape>('landscape'),
+    json<World['metadata']>('world_metadata'), json<Landscape>('landscape'), json<TrafficData>('traffic'),
+    json<(Omit<Landmark, 'kind' | 'featureType'> & { kind: LandmarkType })[]>('points_of_interest'),
   ]);
   const typedRoads = network.edges.map(r => ({ ...r, kind: 'road' as const }));
   const typedBuildings = buildings.map(b => ({ ...b, kind: 'building' as const }));
   const typedParks = parks.map(p => ({ ...p, kind: 'park' as const }));
+  const typedLandmarks = landmarks.map(p => ({ ...p, featureType: p.kind, kind: 'landmark' as const })).sort((a, b) => a.area - b.area);
+  const terrainFeature = (item: Landmark) => ['mountain', 'tunnel'].includes(item.featureType);
   const lookup = new Map<string, Selection>();
   const spatial = new Map<string, Selection[]>();
-  for (const item of [...typedBuildings, ...typedParks, ...typedRoads]) {
+  for (const item of [...typedBuildings, ...typedParks, ...typedLandmarks.filter(p => !terrainFeature(p)), ...typedRoads, ...typedLandmarks.filter(terrainFeature)]) {
     lookup.set(item.id, item);
     const [x0, y0, x1, y1] = polygonBounds(item.polygon);
     for (let i = Math.floor((x0 - 27) / 125); i <= Math.floor((x1 + 27) / 125); i++) {
@@ -101,9 +116,9 @@ export async function loadWorld(): Promise<World> {
       }
     }
   }
-  return { network: { nodes: network.nodes, edges: typedRoads }, buildings: typedBuildings, parks: typedParks, blocks, regions, metadata, landscape, lookup, spatial };
+  return { network: { nodes: network.nodes, edges: typedRoads }, buildings: typedBuildings, parks: typedParks, blocks, regions, metadata, landscape, traffic, landmarks: typedLandmarks, lookup, spatial };
 }
 
 export function fitScale(location: Location, width: number, height: number) {
-  return Math.min(width / location.span, height / (location.span * (location.id === 'world' ? 0.45 : 0.86))) * (width < 600 ? 0.91 : 0.93);
+  return Math.min(width / location.span, height / (location.verticalSpan ?? location.span * 0.86)) * (width < 600 ? 0.91 : 0.93);
 }

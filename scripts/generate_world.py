@@ -9,13 +9,17 @@ import zlib
 from collections import defaultdict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from world_data import BAR, MAN, RURAL, BAR_COLORS, MAN_COLORS, TERRAIN_COLORS, Territory, area, bounds, deck, rect, shrink
+from world_data import BAR, MAD, MAN, RURAL, CODES, CITY_COLORS, TERRAIN_COLORS, Territory, area, bounds, deck, rect, shrink
+from vehicle_models import export_vehicles, make_vehicles, render_fleet
+from feature_meshes import add_landmarks
 
 
 COLLECTIONS = ["Terrain", "Barcelona_Roads", "Barcelona_Sidewalks", "Barcelona_Buildings", "Barcelona_Parks", "Barcelona_Vegetation",
                "Manhattan_Roads", "Manhattan_Sidewalks", "Manhattan_Buildings", "Manhattan_Parks", "Manhattan_Vegetation",
+               "Madrid_Roads", "Madrid_Sidewalks", "Madrid_Buildings", "Madrid_Parks", "Madrid_Vegetation",
                "Highway_Eastbound", "Highway_Westbound", "Highway_Median", "Highway_Shoulders", "Highway_Connections",
-               "Natural_Landscape", "Natural_Vegetation", "Lighting", "Cameras"]
+               "Highway_Southbound", "Highway_Northbound", "Natural_Landscape", "Natural_Vegetation", "Scenic_Roads", "Landmarks", "Vehicles", "Lighting", "Cameras"]
+CITY_NAMES = {BAR: "Barcelona", MAN: "Manhattan", MAD: "Madrid"}
 
 
 def parse_args():
@@ -201,19 +205,21 @@ class BlenderWorld:
         for name in COLLECTIONS:
             self.collections[name] = bpy.data.collections.new(name)
             self.scene.collection.children.link(self.collections[name])
-        base = {"Barcelona Soil": "#c6b99c", "Manhattan Soil": "#b2b9af", "Sidewalk Barcelona": "#e0d3b9", "Sidewalk Manhattan": "#d0d3cb",
+        base = {"Barcelona Soil": "#c6b99c", "Manhattan Soil": "#b2b9af", "Madrid Soil": "#cbb693", "Sidewalk Barcelona": "#e0d3b9", "Sidewalk Manhattan": "#d0d3cb", "Sidewalk Madrid": "#ddc8a6",
                 "Patio": "#aac19a", "Urban Asphalt": "#656a6a", "Highway Asphalt": "#474f52", "Shoulder": "#777b78", "Median": "#7e9a5f",
                 "Path": "#d3be91", "Lawn": "#8caa71", "Central Lawn": "#86a368", "Plaza": "#d0c1a3", "Water": "#588b92", "Lake Bank": "#a7b486",
                 "Trunk": "#6c5d46", "Canopy 0": "#638557", "Canopy 1": "#76955c", "Canopy 2": "#477451", "Canopy 3": "#5f7f54",
                 "Crown Sun": "#9bac78", "Roof BCN 0": "#c08970", "Roof BCN 1": "#ab7057", "Roof BCN 2": "#c4b19b",
-                "Roof MHT 0": "#a2abaa", "Roof MHT 1": "#879695", "Roof MHT 2": "#c4c9bf", "Trim": "#ddd6c4", "Mechanical": "#909993"}
+                "Roof MHT 0": "#a2abaa", "Roof MHT 1": "#879695", "Roof MHT 2": "#c4c9bf", "Roof MAD 0": "#ab785d", "Roof MAD 1": "#765b52",
+                "Roof MAD 2": "#b29773", "Trim": "#ddd6c4", "Mechanical": "#909993"}
         for key, color in base.items():
             self.mat(key, color, roughness=0.34 if key == "Water" else 0.86)
         for idx, color in enumerate(TERRAIN_COLORS):
             self.mat(f"Meadow {idx}", color)
         textures = self.root / "assets" / "textures"
         textures.mkdir(exist_ok=True, parents=True)
-        for prefix, palette, styles in [("BCN", BAR_COLORS, ("med", "urban")), ("MHT", MAN_COLORS, ("glass", "urban"))]:
+        for region, styles in [(BAR, ("med", "urban")), (MAN, ("glass", "urban")), (MAD, ("med", "glass"))]:
+            prefix, palette = CODES[region], CITY_COLORS[region]
             for i, tone in enumerate(palette):
                 for kind in styles:
                     path = textures / f"facade_{prefix.lower()}_{kind}_{i}.png"
@@ -240,7 +246,7 @@ class BlenderWorld:
     def model(self):
         world = self.world
         landscape = defaultdict(MeshBuffer)
-        for tone, face in world.terrain:
+        for tone, face in world.render_terrain:
             x, y = (sum(p[i] for p in face) / 3 for i in range(2))
             tile = math.floor(x / 425), math.floor(y / 425)
             landscape[tile].face(face, f"Meadow {tone}")
@@ -255,22 +261,25 @@ class BlenderWorld:
             x0, y0, x1, y1 = region["urbanBounds"]
             base = MeshBuffer()
             edge_l, edge_r = (x0 - 10, x1) if reg == BAR else (x0, x1 + 10)
-            base.surface(rect(edge_l, y0 - 10, edge_r, y1 + 10), prefix + " Soil", 0.16)
-            self.add(f"{prefix}_UrbanGround", prefix + "_Sidewalks", base, reg, "sidewalks", ((x0 + x1) / 2, 0, 0))
+            base.surface(region.get("urbanPolygon", rect(edge_l, y0 - 10, edge_r, y1 + 10)), prefix + " Soil", world.levels[reg] + .16)
+            self.add(f"{prefix}_UrbanGround", prefix + "_Sidewalks", base, reg, "sidewalks", ((x0 + x1) / 2, (y0 + y1) / 2 if reg == MAD else 0, 0))
 
         for r in world.roads:
             reg = r["region"]
             buf = MeshBuffer()
             rural = reg == RURAL
-            surface = "Highway Asphalt" if rural else "Urban Asphalt"
-            buf.surface(r["polygon"], surface, strip=rural)
+            scenic = r["id"].startswith("GEO-V-")
+            surface = "Highway Asphalt" if rural and not scenic else "Urban Asphalt"
+            buf.surface(r["polygon"], surface, strip=rural or r["type"] == "roundabout")
             if not rural:
-                prefix = "Barcelona" if reg == BAR else "Manhattan"
+                prefix = CITY_NAMES[reg]
                 collection = prefix + "_Roads"
+            elif scenic:
+                collection = "Scenic_Roads"
             elif r["type"] == "connector":
                 collection = "Highway_Connections"
             else:
-                collection = "Highway_Eastbound" if r["direction"] == "eastbound" else "Highway_Westbound"
+                collection = "Highway_" + r["direction"].capitalize()
             p = r["geometry"][len(r["geometry"]) // 2]
             self.add(r["id"], collection, buf, reg, "roads", p, details={"road_name": r["name"], "direction": r["direction"], "lanes": r["lanes"]})
 
@@ -279,47 +288,50 @@ class BlenderWorld:
             collection, surface = {"shoulders": ("Highway_Shoulders", "Shoulder"), "median": ("Highway_Median", "Median"),
                                    "connections": ("Highway_Connections", "Highway Asphalt"), "trails": ("Natural_Landscape", "Path")}[layer]
             mesh = MeshBuffer()
-            mesh.surface(d["polygon"], surface, strip=True)
+            mesh.surface(d["polygon"], surface, strip=d.get("shape") != "polygon")
             self.add(name, collection, mesh, RURAL, "terrain" if layer == "trails" else "roads")
 
         for block in world.blocks:
             reg, poly = block["region"], block["polygon"]
-            prefix = "Barcelona" if reg == BAR else "Manhattan"
+            prefix = CITY_NAMES[reg]
             surface = "Sidewalk " + prefix
             mesh = MeshBuffer()
-            mesh.volume(poly, 0.17, 0.52, surface, surface)
-            if reg == BAR:
-                mesh.surface(shrink(poly, 0.47), "Patio", 0.535)
+            lift = world.levels[reg]
+            mesh.volume(poly, lift + .17, lift + .52, surface, surface)
+            if reg in (BAR, MAD):
+                mesh.surface(shrink(poly, 0.47), "Patio", lift + .535)
             x0, y0, x1, y1 = bounds(poly)
             self.add(block["id"], prefix + "_Sidewalks", mesh, reg, "sidewalks", ((x0 + x1) / 2, (y0 + y1) / 2, 0))
 
         for park in world.parks:
             reg, poly = park["region"], park["polygon"]
-            prefix = "Barcelona" if reg == BAR else "Manhattan"
+            prefix = CITY_NAMES[reg]
             mesh = MeshBuffer()
             style = park["type"]
-            mesh.surface(poly, {"plaza": "Plaza", "park": "Lawn", "central": "Central Lawn"}[style], 0.55)
+            lift = world.levels[reg]
+            mesh.surface(poly, {"plaza": "Plaza", "park": "Lawn", "central": "Central Lawn", "retreat": "Central Lawn"}[style], lift + .55)
             for path in park["paths"]:
                 mesh.surface(deck(path["geometry"], path["width"]), "Path", strip=True)
             if park["water"]:
-                mesh.surface(shrink(park["water"], 1.065), "Lake Bank", 0.62)
-                mesh.surface(park["water"], "Water", 0.649)
+                mesh.surface(shrink(park["water"], 1.065), "Lake Bank", lift + .62)
+                mesh.surface(park["water"], "Water", lift + .649)
             x0, y0, x1, y1 = bounds(poly)
             self.add(park["id"], prefix + "_Parks", mesh, reg, "parks", ((x0 + x1) / 2, (y0 + y1) / 2, 0), details={"park_name": park["name"]})
 
         for b in world.buildings:
             self.building(b)
         self.vegetation()
+        add_landmarks(self, MeshBuffer)
+        self.vehicle_meshes = make_vehicles(self, MeshBuffer)
 
     def building(self, b):
         polygon, reg = b["polygon"], b["region"]
         x0, y0, x1, y1 = bounds(polygon)
         h, floors, variant = b["height"], b["floors"], b["variant"]
         base, ceiling = b["base"], b["base"] + h
-        tall = b["style"] in ("Rascacielos de oficinas", "Torre comercial")
-        prefix = "Barcelona" if reg == BAR else "Manhattan"
-        code = "BCN" if reg == BAR else "MHT"
-        facade_style = ("med" if variant != 6 else "urban") if reg == BAR else ("glass" if tall else "urban")
+        tall = b["style"] in ("Rascacielos de oficinas", "Torre comercial", "Oficinas contemporáneas de Madrid")
+        prefix, code = CITY_NAMES[reg], CODES[reg]
+        facade_style = ("med" if variant != 6 else "urban") if reg == BAR else ("glass" if tall else "med" if reg == MAD else "urban")
         facade = f"{code} {facade_style} {variant}"
         roof = f"Roof {code} {variant % 3}"
         mesh, overview = MeshBuffer(), MeshBuffer()
@@ -339,8 +351,8 @@ class BlenderWorld:
         else:
             top = ceiling - 0.8
             mesh.volume(polygon, base, top, facade, roof, pitch=4.4 if reg == BAR else 4.05, floors=floors)
-            mesh.volume(polygon, top, ceiling, "Trim" if reg == BAR else roof, roof)
-            if reg == BAR:
+            mesh.volume(polygon, top, ceiling, "Trim" if reg in (BAR, MAD) else roof, roof)
+            if reg in (BAR, MAD):
                 mesh.volume(shrink(polygon, 0.69), ceiling, ceiling + 0.7, roof, roof)
             overview.volume(polygon, base, ceiling, roof, roof)
         self.add(b["id"], prefix + "_Buildings", mesh, reg, "buildings", ((x0 + x1) / 2, (y0 + y1) / 2, 0), overview=overview,
@@ -363,7 +375,7 @@ class BlenderWorld:
                     b.face([rings[-1][i], rings[-1][j], (ox, oy, z + depth)], "Crown Sun" if i < 3 else f"Canopy {variant}")
             self.tree_meshes[variant] = b.create_mesh(bpy, f"Tree_Prototype_{variant}", self.materials)
         for i, (region, x, y, z, scale, variant) in enumerate(self.world.trees):
-            prefix = {BAR: "Barcelona", MAN: "Manhattan", RURAL: "Natural"}[region]
+            prefix = CITY_NAMES.get(region, "Natural")
             obj = bpy.data.objects.new(f"{prefix}_Tree_{i + 1:04d}", self.tree_meshes[variant])
             obj.location = x, y, z
             obj.scale = (scale,) * 3
@@ -411,23 +423,42 @@ class BlenderWorld:
 
         length = w.args.length
         mid = (w.outer + w.edge) / 2
-        px = w.edge * 0.28
-        _, py, pz = w.axis(px)
+        locations = {x["id"]: x["target"] for x in w.metadata()["locations"]}
+        px, py, pz = locations["panorama"]
         park = next(p for p in w.parks if p["type"] == "central")
         x0, y0, x1, y1 = bounds(park["polygon"])
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         diag, _, _, _ = w.diagonal
+        world_target = w.metadata()["locations"][0]["target"]
+        extended = w.metadata()["dimensions"]["width"]
+        span = max(length, extended)
+        mid_y = world_target[1]
+        rx, ry, _ = next(p["target"] for p in w.metadata()["locations"] if p["id"] == "retiro")
         cameras = [
-            camera("01_aerea_territorio", (length * .07, -length * .70, length * .57), (0, 0, 0), length * 1.12),
-            camera("02_cenital_ortografica", (0, -0.0001, length), (0, 0, 0), max(length * 1.06, w.args.width * 1.82)),
-            camera("03_isometrica_territorio", (.75 * length, -.75 * length, .75 * length), (0, 0, 0), (length + w.args.width) / math.sqrt(2) * 1.08),
+            camera("01_aerea_territorio", (length * .07, mid_y - span * .50, span * .68), world_target, max(length * 1.12, extended * 1.51)),
+            camera("02_cenital_ortografica", (0, mid_y - 0.0001, span), world_target, max(length * 1.07, extended * 1.20)),
+            camera("03_isometrica_territorio", (.75 * span, mid_y - .75 * span, .75 * span), world_target, (length + extended) / math.sqrt(2) * 1.08),
             camera("04_barcelona", (-mid + 410, -1470, 1120), (-mid, 80, 4), max(1700, w.ymax * 1.87)),
             camera("05_manhattan", (mid - 740, -1690, 1110), (mid + 80, 130, 64), max(2140, w.ymax * 2.12)),
             camera("06_aerea_carretera", (w.edge * .14, -w.edge * .96, w.edge * .53), (0, 30, 0), w.args.gap * 1.10),
             camera("07_panorama_suelo", (px, py - 8, pz + 2.1), (px + 280, w.axis(px + 280)[1] - 7, pz + 7.6), lens=36),
             camera("08_parque_central", (cx - 520, cy - 740, 640), (cx, cy, 17), max(x1 - x0, y1 - y0) * 1.34),
             camera("09_avinguda_diagonal", (-mid - 470, diag(-mid) - 630, 486), (-mid, diag(-mid), 9), 790),
+            camera("10_madrid", (-410, w.madrid_y - 1450, 1430), (0, w.madrid_y + 30, 6), 2120),
+            camera("11_retiro", (rx - 340, ry - 435, 375), (rx, ry + 35, 7), 720),
+            camera("12_glorieta_madrid", (129, w.madrid_y - 161, 128), (0, w.madrid_y, w.levels[MAD]+2), 225),
         ]
+        for key, name, dx, dy, eye, width in [
+            ("lake","14_lago_y_montanas",-320,-1270,1460,2130), ("islands","15_islas_y_lanchas",120,-174,162,195),
+            ("camp","16_camp_nou",155,-245,189,330), ("bernabeu","17_bernabeu",166,-232,211,329),
+            ("lookout","18_parque_mirador",-236,-300,260,500), ("bridge","19_puente_del_rio",164,216,194,465),
+        ]:
+            x,y,z=locations[key]
+            cameras.append(camera(name,(x+dx,y+dy,z+eye),(x,y,z),width))
+        tunnel = next(p for p in w.pois if p["kind"] == "tunnel")
+        track = tunnel["tracks"][0]
+        a, b = track[0], track[7]
+        cameras.append(camera("20_portal_del_tunel", (a[0]-42,a[1]+15,a[2]+9),(b[0],b[1]+5,b[2]+3),lens=45))
         scene.camera = cameras[0]
         return cameras
 
@@ -443,8 +474,8 @@ class BlenderWorld:
                 if area.type == "VIEW_3D":
                     space = area.spaces.active
                     space.clip_end = 35000
-                    space.region_3d.view_location = (0, 0, 0)
-                    space.region_3d.view_distance = self.world.args.length * 0.87
+                    space.region_3d.view_location = self.world.metadata()["locations"][0]["target"]
+                    space.region_3d.view_distance = max(self.world.args.length, self.world.metadata()["dimensions"]["width"]) * 1.18
                     space.region_3d.view_rotation = Quaternion((0.91, 0.41, 0.026, 0.057)).normalized()
                     space.region_3d.view_perspective = 'ORTHO'
                     space.shading.color_type = 'MATERIAL'
@@ -504,8 +535,7 @@ class BlenderWorld:
             options = {"export_extras": True, "export_gpu_instances": True, "export_animations": False, "export_format": "GLB",
                        "use_active_scene": True, "export_meshopt_compression_enable": True, "export_loglevel": -1}
             bpy.ops.export_scene.gltf(filepath=str(target / f"{name}.glb"), **options)
-            for obj in reversed(made):
-                bpy.data.objects.remove(obj, do_unlink=True)
+            bpy.data.batch_remove(ids=made)
 
         precision = meshopt.EXP_FILTER_BITS
         # The default 12-bit filter shares the exponent between X, Y and Z.
@@ -516,8 +546,10 @@ class BlenderWorld:
             export_one("world_overview", lambda reg, layer: True, overview=True)
             export_one("barcelona", lambda reg, layer: reg == BAR)
             export_one("manhattan", lambda reg, layer: reg == MAN)
+            export_one("madrid", lambda reg, layer: reg == MAD)
             export_one("highway", lambda reg, layer: reg == RURAL and layer == "roads")
             export_one("landscape", lambda reg, layer: reg == RURAL and layer != "roads")
+            export_vehicles(self, working, target)
         finally:
             meshopt.EXP_FILTER_BITS = precision
             bpy.context.window.scene = self.scene
@@ -539,12 +571,13 @@ def render(bpy, args):
     for camera in cameras:
         scene.camera = camera
         scene.render.resolution_x = args.render_size
-        scene.render.resolution_y = round(args.render_size * (0.48 if camera.name.startswith("02") else 0.62))
+        scene.render.resolution_y = round(args.render_size * (0.92 if camera.name.startswith("02") else 0.62))
         scene.render.resolution_percentage = 100
         scene.render.image_settings.file_format = "PNG"
         scene.render.filepath = str(dest / f"{camera.name}.png")
         print(f"Rendering {camera.name}", flush=True)
         bpy.ops.render.render(write_still=True)
+    render_fleet(bpy, dest, args.render_size)
 
 
 def main():

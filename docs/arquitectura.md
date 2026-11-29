@@ -4,15 +4,16 @@
 
 ## Sistema de coordenadas
 
-El origen local `[0, 0, 0]` se encuentra entre ambas ciudades. Los ejes de datos y de Blender son X hacia el este, Y hacia el norte y Z hacia arriba. Una unidad equivale a un metro. glTF y Three.js usan el vector `[X, Z, -Y]`. En el SVG el plano usa `[X, -Y]`. El territorio es ficticio y sus coordenadas son cartesianas locales.
+El origen local `[0, 0, 0]` conserva la referencia entre Barcelona y Manhattan. Los ejes de datos y de Blender son X hacia el este, Y hacia el norte y Z hacia arriba. Una unidad equivale a un metro. glTF y Three.js usan `[X, Z, -Y]`. El SVG usa `[X, -Y]`. El territorio es ficticio y sus coordenadas son cartesianas locales.
 
-Con los parámetros por defecto, X cubre de −3 000 a +3 000 m e Y cubre de −1 250 a +1 250 m. Las calles perimetrales urbanas abarcan unos 1 920 × 1 980 m por ciudad. El corredor ocupa 2 000 m entre los accesos urbanos. Los límites de región y de la cuadrícula urbana se almacenan por separado en `regions.json`.
+Con los parámetros por defecto, X cubre de −3 000 a +3 000 m e Y de −3 990 a +1 250 m. Las cotas nominales urbanas son 8 m en Barcelona, 16 m en Manhattan y 23 m en Madrid. El relieve y las rasantes se interpolan entre zonas. Las vías y edificios del tramo heredado conservan sus identificadores y posiciones en planta.
 
 | Región | Distribución |
 | --- | --- |
-| `CITY_BARCELONA` | Cuadrícula achaflanada con patios, plazas, parques y una diagonal que divide manzanas y tramos en los cruces. |
+| `CITY_BARCELONA` | Cuadrícula achaflanada con patios, plazas, parques, Avinguda Diagonal y campus del Camp Nou. |
 | `CITY_MANHATTAN` | Cuadrícula rectangular de avenidas y calles, edificios de distinta altura, dos concentraciones de torres y parque central con lago. |
-| `INTERURBAN_ZONE` | Lomas, bosques, senderos y dos calzadas de 7 m con mediana de 5,2 m y arcenes exteriores de 2 m. Los accesos transicionan hacia las avenidas urbanas. |
+| `CITY_MADRID` | Anillos irregulares, avenidas radiales, tres glorietas, Parque del Retiro y Santiago Bernabéu. |
+| `INTERURBAN_ZONE` | Lago Altoandino, dos montañas, río, túnel de doble tubo, puente y tres corredores. Cada corredor tiene dos calzadas de 7 m, mediana de 5,2 m y arcenes exteriores de 2 m. |
 
 ## Contrato de datos
 
@@ -25,12 +26,22 @@ Con los parámetros por defecto, X cubre de −3 000 a +3 000 m e Y cubre de −
 | `parks.json` | Identificador, región, manzana, nombre, tipo, área, contorno, senderos con anchura y agua. |
 | `blocks.json` | Identificadores de manzana, región y contornos de las aceras de manzana. |
 | `landscape.json` | Vértices XYZ, triángulos `[tono, a, b, c]`, paleta, posiciones y variantes de árbol, senderos y superficies auxiliares de la carretera. |
+| `points_of_interest.json` | Huellas, cotas, geometrías de referencia y relaciones entre estadios, lago, río, montañas, puente, túnel, mirador, embarcaderos, islas y lanchas. |
+| `traffic.json` | Catálogo, dimensiones, archivos GLB, circuitos dirigidos, geometría temporal, flota, colores y fases. |
 
 La geometría lineal de cada arista se ordena desde `start` hasta `end`. `direction=both` admite los dos recorridos. Los tramos `INT-E-*` apuntan hacia Manhattan y `INT-W-*` hacia Barcelona. `connections` enumera los tramos incidentes en ambos extremos. Para recorrer el grafo, aplica el sentido de cada arista. Los cruces y accesos se resuelven con IDs de nodo. La longitud se mide en 3D sobre la polilínea. Los carriles de la carretera se pueden derivar con desplazamientos laterales de ±1,75 m desde el eje de su propia calzada. Los accesos tienen dos ejes dirigidos que se reúnen en los portales urbanos.
 
+`world_metadata.json` relaciona los tres corredores con sus nodos extremos y tramos por sentido. `structureId` enlaza las aristas del puente y el túnel con sus fichas. Desde las tres ciudades se llega al lago y a la cumbre mediante el grafo. La geometría del túnel refina y abre la malla de terreno en los portales. El lago tiene dos embarcaderos, cinco lanchas estáticas y un conjunto de islas de totora como interpretación ficticia de Los Uros.
+
+### Circulación animada
+
+`scripts/traffic.py` suaviza los giros, deriva el carril derecho según el sentido y reduce la velocidad en curvas. Cada circuito guarda `roadUses` dirigidos y pares `points[i]` y `times[i]`. Un punto contiene X, Y, Z y rumbo en radianes alrededor de Z. Para un vehículo, suma `phase` al tiempo del reloj y toma el módulo de `duration`. Los tiempos de los circuitos dividen el ciclo común de 360 s.
+
+Las fases se reservan con una separación basada en las dimensiones del vehículo y la velocidad máxima entre muestras. Blender guarda acciones cíclicas editables. En web, `web/src/traffic.ts` conserva un reloj compartido entre vistas. El mapa dibuja los vehículos en un lienzo superpuesto y WebGL instancia las mallas del catálogo. Los modelos de flota se exportan en el origen de su sistema local con el frente hacia +X.
+
 ## Escena, exportación y visor
 
-El `.blend` conserva un objeto por edificio, vía, manzana y parque, con propiedades de identificación y categoría. Las veinte colecciones incluyen terreno, diferenciación por ciudad, calzadas, arcenes, mediana, conexiones, vegetación, iluminación y cámaras de referencia. Las texturas de fachadas se generan y empaquetan en la escena. Los árboles reutilizan cuatro mallas.
+El `.blend` conserva objetos por edificio, vía, manzana, parque y estructura modelada, con sus propiedades de identificación. Las colecciones agrupan ciudades, calzadas, accesos escénicos, puntos de interés, flota, vegetación y cámaras. Las texturas se empaquetan en la escena y los árboles reutilizan cuatro mallas.
 
 Los GLB agrupan mallas por región, tesela, capa y detalle. El modo 3D carga primero `world_overview.glb`, con cubierta simplificada y menos árboles. Al acercarse, carga la región relevante y sustituye su geometría general. La selección resuelve la posición del impacto WebGL sobre las huellas catastrales compartidas. Los modelos separados conservan las mismas transformaciones globales y pueden componerse con origen común. `EXT_meshopt_compression` reduce la geometría descargada y `EXT_mesh_gpu_instancing` representa árboles repetidos.
 
@@ -40,7 +51,7 @@ La calidad baja limita la resolución, desactiva las sombras y difiere el detall
 
 - **Catastro** puede importar regiones, manzanas, geometrías y fichas por identificador. Registra la semilla y la versión de la escena junto con los datos al almacenar referencias persistentes.
 - **Semáforos** puede referenciar nodos y aristas incidentes. Sus fases, giros admitidos y conflictos necesitan su propio modelo.
-- **Vehículos** puede recorrer el grafo dirigido y derivar sus líneas de carril a partir de las dimensiones viales. Las normas de circulación y el comportamiento dinámico quedan para una etapa posterior.
+- **Vehículos** puede importar modelos, dimensiones, circuitos precalculados y posiciones de la flota. Los futuros sistemas pueden sustituir el reloj de demostración por su propio motor y conservar la misma representación visual.
 - **Vigilancia** puede asociar ubicaciones planificadas a coordenadas y tramos. **Centro de Control** puede consumir eventos de subsistemas futuros asociados a los mismos identificadores.
 
-El escenario incluye exclusivamente geometría territorial, urbana, arquitectónica y natural. Las cámaras del `.blend` son puntos de vista para render y exploración.
+Los estadios son interpretaciones de referencia. El Camp Nou toma el graderío en cuenco como rasgo principal y el Bernabéu usa una envolvente metálica con anillos horizontales. [Espai Barça](https://espaibarca.fcbarcelona.com/en/spaces/future-spotify-camp-nou) · [Bernabéu](https://bernabeu.realmadrid.com/en-US/news/bernabeu-documentary)

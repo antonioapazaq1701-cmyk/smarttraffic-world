@@ -19,10 +19,12 @@ function height(layer, nominal) {
   return Math.max(...Array.from({ length: count }, (_, i) => vertices.getFloat32(i * byteStride + 4, true)));
 }
 
-const sidewalk = height('sidewalks', 0.52);
-const lawn = height('parks', 0.55);
-const trail = height('parks', 0.59);
-if (Math.abs(sidewalk - 0.52) > 0.002 || Math.abs(lawn - 0.55) > 0.002 || Math.abs(trail - 0.59) > 0.002) {
+const metadata = JSON.parse(await readFile(new URL('../../data/world_metadata.json', import.meta.url), 'utf8'));
+const base = metadata.cityElevations.CITY_MANHATTAN;
+const sidewalk = height('sidewalks', base + 0.52);
+const lawn = height('parks', base + 0.55);
+const trail = height('parks', base + 0.59);
+if (Math.abs(sidewalk - base - 0.52) > 0.002 || Math.abs(lawn - base - 0.55) > 0.002 || Math.abs(trail - base - 0.59) > 0.002) {
   throw new Error(`Capas de Parque Central fuera de tolerancia: ${[sidewalk, lawn, trail].join(', ')} m.`);
 }
 console.log({ sidewalk, lawn, trail });

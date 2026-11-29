@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { fitScale, hit, featureLayer, type World, type Location, type Layers, type Selection, type ViewAction, type Viewport, type Point, type XY } from './data';
+import type { TrafficClock } from './traffic';
 
 type Camera = { x: number; y: number; scale: number };
-type Props = { world: World; location: Location; layers: Layers; selection?: Selection; action?: ViewAction;
+type Props = { world: World; location: Location; layers: Layers; selection?: Selection; action?: ViewAction; traffic: TrafficClock;
   onSelect: (item?: Selection) => void; onViewport: (viewport: Viewport) => void };
 
 function trace(ctx: CanvasRenderingContext2D, p: Point[], close = true) {
@@ -26,8 +27,7 @@ function makeTerrain(world: World) {
   tile.height = Math.round(tile.width * (y1 - y0) / (x1 - x0));
   const ctx = tile.getContext('2d')!;
   ctx.setTransform(tile.width / (x1 - x0), 0, 0, -tile.height / (y1 - y0), -x0 * tile.width / (x1 - x0), y1 * tile.height / (y1 - y0));
-  ctx.fillStyle = '#b8c5a0';
-  ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+  fill(ctx, world.metadata.outline, '#b8c5a0');
   for (let i = 0; i < world.landscape.palette.length; i++) {
     ctx.beginPath();
     const vertices = world.landscape.terrainVertices;
@@ -68,12 +68,24 @@ function paint(ctx: CanvasRenderingContext2D, world: World, camera: Camera, widt
     ctx.restore();
     for (const f of world.landscape.features) if (f.layer === 'trails') fill(ctx, f.polygon, '#e1d2ac');
   }
+  if (layers.landmarks) for (const f of world.landmarks) {
+    if (f.featureType === 'lake') {
+      fill(ctx, f.polygon, '#75a2b4');
+      ctx.lineWidth = 1 / scale;
+      ctx.strokeStyle = '#466f81';
+      ctx.stroke();
+    }
+    if (f.featureType === 'river') fill(ctx, f.polygon, '#6695ab');
+  }
   if (layers.sidewalks) {
     for (const region of world.regions) {
       if (!region.urbanBounds) continue;
       const [a, b, c, d] = region.urbanBounds;
-      ctx.fillStyle = region.id === 'CITY_BARCELONA' ? '#e1d7bc' : '#d2d9cd';
-      ctx.fillRect(a, b, c - a, d - b);
+      if (region.urbanPolygon) fill(ctx, region.urbanPolygon, '#dfd0b0');
+      else {
+        ctx.fillStyle = region.id === 'CITY_BARCELONA' ? '#e1d7bc' : '#d2d9cd';
+        ctx.fillRect(a, b, c - a, d - b);
+      }
     }
     ctx.beginPath();
     for (const block of world.blocks) trace(ctx, block.polygon);
@@ -121,16 +133,51 @@ function paint(ctx: CanvasRenderingContext2D, world: World, camera: Camera, widt
   if (layers.roads) {
     const palette = { trails: '#e1d2ac', shoulders: '#8d9282', median: '#91a56f', connections: '#46585a' };
     for (const f of world.landscape.features) if (f.layer !== 'trails') fill(ctx, f.polygon, palette[f.layer]);
-    for (const type of ['street', 'avenue', 'highway', 'connector']) {
+    for (const type of ['street', 'avenue', 'roundabout', 'highway', 'connector']) {
       ctx.beginPath();
       for (const r of world.network.edges) if (r.type === type) trace(ctx, r.polygon);
-      ctx.fillStyle = type === 'street' ? '#a8aaa0' : type === 'avenue' ? '#909890' : '#45585a';
+      ctx.fillStyle = type === 'street' ? '#a8aaa0' : type === 'avenue' || type === 'roundabout' ? '#909890' : '#45585a';
       ctx.fill();
+    }
+  }
+  if (layers.landmarks) for (const f of [...world.landmarks].reverse()) {
+    if (f.featureType === 'stadium' && f.center && f.dimensions) {
+      const [x, y] = f.center, [rx, ry] = f.dimensions;
+      fill(ctx, f.polygon, f.style === 'camp' ? '#9a7267' : '#83949b');
+      ctx.fillStyle = '#52697b';
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx * .73, ry * .70, 0, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.fillStyle = '#82ac70';
+      ctx.fillRect(x - rx * .46, y - ry * .40, rx * .92, ry * .80);
+      if (f.geometry) { ctx.beginPath(); trace(ctx, f.geometry, false); ctx.lineWidth = 10; ctx.strokeStyle = '#aa9e8b'; ctx.stroke(); }
+    } else if (f.featureType === 'tunnel') {
+      ctx.beginPath();
+      trace(ctx, f.polygon);
+      ctx.lineWidth = Math.max(1.1 / scale, 1.0);
+      ctx.setLineDash([5 / scale, 3 / scale]);
+      ctx.strokeStyle = '#dde0d2';
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (f.featureType === 'islands') {
+      for (const [x, y, rx, ry] of f.islands ?? []) {
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx, ry, 0, 0, 2 * Math.PI);
+        ctx.fillStyle = '#b79758';
+        ctx.fill();
+      }
+    } else if (f.featureType === 'pier') fill(ctx, f.polygon, '#98714e');
+    else if (f.featureType === 'lookout') fill(ctx, f.polygon, '#97a66d');
+    else if (f.featureType === 'boat') fill(ctx, f.polygon, '#f4e5b8');
+    else if (f.featureType === 'bridge') {
+      ctx.beginPath(); trace(ctx, f.polygon); ctx.lineWidth = Math.max(0.9 / scale, 1); ctx.strokeStyle = '#d9c7ab'; ctx.stroke();
     }
   }
   ctx.lineWidth = 1 / scale;
   ctx.strokeStyle = '#6d836d8c';
-  ctx.strokeRect(wx0, wy0, wx1 - wx0, wy1 - wy0);
+  ctx.beginPath();
+  trace(ctx, world.metadata.outline);
+  ctx.stroke();
   if (selected && layers[featureLayer[selected.kind]]) {
     fill(ctx, selected.polygon, '#efffc956');
     ctx.lineWidth = 2.2 / scale;
@@ -152,23 +199,33 @@ function paint(ctx: CanvasRenderingContext2D, world: World, camera: Camera, widt
   if (scale < 0.7) {
     const mid = (world.metadata.dimensions.length + world.metadata.dimensions.urbanGap) / 4 - 40;
     if (scale > 0.035) {
-      label('Barcelona', -mid, -world.metadata.dimensions.width * 0.445, 15, '#263d35');
-      label('Manhattan', mid, -world.metadata.dimensions.width * 0.445, 15, '#263d35');
+      label('Barcelona', -mid, world.metadata.dimensions.northernWidth * 0.445, 15, '#263d35');
+      label('Manhattan', mid, world.metadata.dimensions.northernWidth * 0.445, 15, '#263d35');
+      label('Madrid', 0, world.metadata.bounds[1] + 160, 15, '#263d35');
     }
-    if (scale > 0.105) label('Corredor interurbano', 0, -world.metadata.dimensions.width * 0.22, 12, '#455b45');
+    if (scale > 0.105 && scale < 0.4) label('Corredor interurbano', -400, 275, 12, '#455b45');
   }
   if (scale > 0.20 && scale < 2.6 && layers.parks) {
-    const park = world.metadata.locations.find(p => p.id === 'central-park')!;
-    label(park.name, park.target[0], park.target[1], 12, '#3f5c3f');
+    for (const park of world.metadata.locations.filter(p => p.id === 'central-park' || p.id === 'retiro')) {
+      label(park.name, park.target[0], park.target[1], 12, '#3f5c3f');
+    }
+  }
+  if (layers.landmarks && scale > 0.068 && scale < 3.1) {
+    const shown = new Set(scale > .27 ? ['lake','lookout','camp','bernabeu','islands','bridge'] : ['lake']);
+    for (const place of world.metadata.locations.filter(p => shown.has(p.id))) {
+      label(place.name, place.target[0], place.target[1] + (place.id === 'lake' ? 125 : 26), place.id === 'lake' ? 14 : 12, '#294d58');
+    }
   }
 }
 
 export default function Map2D(props: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const overlay = useRef<HTMLCanvasElement>(null);
   const camera = useRef<Camera>({ x: props.location.target[0], y: props.location.target[1], scale: 0 });
   const latest = useRef(props);
   latest.current = props;
   const draw = useRef<() => void>(() => {});
+  const drawFleet = useRef<() => void>(() => {});
   const animate = useRef<(next: Camera, instant?: boolean) => void>(() => {});
   const size = useRef({ width: 1, height: 1 });
   const animation = useRef(0);
@@ -178,15 +235,53 @@ export default function Map2D(props: Props) {
   useLayoutEffect(() => {
     const el = canvas.current!;
     const ctx = el.getContext('2d', { alpha: false })!;
+    const moving = overlay.current!;
+    const moveCtx = moving.getContext('2d')!;
     const terrain = makeTerrain(props.world);
     let frame = 0;
+    let trafficFrame = 0;
     let lastUpdate = 0;
+    const paintFleet = (time: number) => {
+      trafficFrame = 0;
+      const { width, height } = size.current;
+      const { x, y, scale } = camera.current;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      moveCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      moveCtx.clearRect(0, 0, width, height);
+      if (latest.current.layers.vehicles && scale > 0) {
+        latest.current.traffic.each(time, (vehicle, model, [vx, vy, , heading]) => {
+          const px = width / 2 + (vx - x) * scale, py = height / 2 - (vy - y) * scale;
+          if (px < -25 || px > width + 25 || py < -25 || py > height + 25) return;
+          const length = Math.max(scale > 1 ? 4.2 : 3.1, model.length * scale);
+          const breadth = Math.max(scale > 1 ? 2.4 : 1.65, model.width * scale);
+          moveCtx.save();
+          moveCtx.translate(px, py);
+          moveCtx.rotate(-heading);
+          moveCtx.beginPath();
+          moveCtx.roundRect(-length / 2, -breadth / 2, length, breadth, Math.min(breadth * 0.24, 1.3));
+          moveCtx.fillStyle = vehicle.color;
+          moveCtx.fill();
+          moveCtx.strokeStyle = '#263b37c9';
+          moveCtx.lineWidth = scale > 1 ? .75 : .55;
+          moveCtx.stroke();
+          if (length > 6) {
+            moveCtx.fillStyle = '#405963';
+            moveCtx.fillRect(length * .13, -breadth * .38, Math.max(1, length * .14), breadth * .76);
+          }
+          moveCtx.restore();
+        });
+        if (latest.current.traffic.playing) drawFleet.current();
+      }
+    };
+    drawFleet.current = () => { if (!trafficFrame) trafficFrame = requestAnimationFrame(paintFleet); };
+    const unsubscribe = props.traffic.subscribe(drawFleet.current);
     const paintFrame = (time: number) => {
       frame = 0;
       const { width, height } = size.current;
       if (camera.current.scale <= 0) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       paint(ctx, latest.current.world, camera.current, width, height, terrain, latest.current.layers, latest.current.selection, dpr);
+      drawFleet.current();
       if (time - lastUpdate > 35 || !animation.current) {
         lastUpdate = time;
         latest.current.onViewport({ x: camera.current.x, y: camera.current.y, metresPerPixel: 1 / camera.current.scale, width, height, bearing: 0 });
@@ -200,6 +295,8 @@ export default function Map2D(props: Props) {
       size.current = { width, height };
       el.width = Math.round(width * dpr);
       el.height = Math.round(height * dpr);
+      moving.width = el.width;
+      moving.height = el.height;
       if (!camera.current.scale) camera.current.scale = fitScale(latest.current.location, width, height);
       draw.current();
     });
@@ -228,8 +325,8 @@ export default function Map2D(props: Props) {
       zoom(Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.038 : 0.0016)), event.clientX - bounds.left, event.clientY - bounds.top);
     };
     el.addEventListener('wheel', wheel, { passive: false });
-    return () => { observer.disconnect(); el.removeEventListener('wheel', wheel); cancelAnimationFrame(frame); cancelAnimationFrame(animation.current); };
-  }, [props.world]);
+    return () => { unsubscribe(); observer.disconnect(); el.removeEventListener('wheel', wheel); cancelAnimationFrame(frame); cancelAnimationFrame(trafficFrame); cancelAnimationFrame(animation.current); };
+  }, [props.world, props.traffic]);
 
   function zoom(factor: number, px: number, py: number) {
     cancelAnimationFrame(animation.current);
@@ -261,7 +358,7 @@ export default function Map2D(props: Props) {
     }
   }, [props.action]);
 
-  return <canvas ref={canvas} aria-label="Mapa catastral interactivo" tabIndex={0} onPointerDown={event => {
+  return <><canvas ref={canvas} aria-label="Mapa catastral interactivo" tabIndex={0} onPointerDown={event => {
     if (event.button !== 0) return;
     const el = event.currentTarget;
     el.setPointerCapture(event.pointerId);
@@ -307,5 +404,5 @@ export default function Map2D(props: Props) {
       event.preventDefault();
       zoom(event.key === '-' ? 0.74 : 1.35, width / 2, height / 2);
     } else if (event.key === 'Enter') props.onSelect(hit(props.world, x, y, props.layers, 3 / scale));
-  }} />;
+  }} /><canvas ref={overlay} className="traffic-map" aria-hidden="true" /></>;
 }

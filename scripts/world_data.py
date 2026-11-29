@@ -5,10 +5,13 @@ import math
 import random
 from collections import defaultdict, deque
 
-BAR, MAN, RURAL = "CITY_BARCELONA", "CITY_MANHATTAN", "INTERURBAN_ZONE"
-TERRAIN_COLORS = ["#c2cd9e", "#bac698", "#aebd8c", "#a4b584", "#94a679", "#879d70", "#b9c18b"]
+BAR, MAN, MAD, RURAL = "CITY_BARCELONA", "CITY_MANHATTAN", "CITY_MADRID", "INTERURBAN_ZONE"
+CODES = {BAR: "BCN", MAN: "MHT", MAD: "MAD", RURAL: "INT"}
+TERRAIN_COLORS = ["#c2cd9e", "#bac698", "#aebd8c", "#a4b584", "#94a679", "#879d70", "#b9c18b", "#8c9671", "#a59c80"]
 BAR_COLORS = ["#d4a37d", "#ba8161", "#ddbd92", "#c99577", "#e5cbb0", "#cc9c87", "#c0b5a1"]
 MAN_COLORS = ["#7d979a", "#667d87", "#a2aeab", "#c3b7a8", "#9a8e85", "#7e898c", "#9bb4b5"]
+MAD_COLORS = ["#c49165", "#c4a47d", "#d8b589", "#a96656", "#d6be9e", "#a49278", "#b5aaa0"]
+CITY_COLORS = {BAR: BAR_COLORS, MAN: MAN_COLORS, MAD: MAD_COLORS}
 
 
 def rect(x0, y0, x1, y1):
@@ -113,6 +116,8 @@ class Territory:
         self.edge = args.gap / 2
         self.outer = self.half - 80
         self.ymax = min(args.city_depth / 2, args.width / 2 - 75)
+        self.madrid_y = -args.width / 2 - 1500
+        self.south = self.madrid_y - 1240
         self.nodes = {}
         self.roads = []
         self.blocks = []
@@ -122,6 +127,7 @@ class Territory:
         self.decor = []
         self.terrain = []
         self.endpoints = {}
+        self.corridors = []
         self.regions = [
             {"id": BAR, "name": "Barcelona", "bounds": [-self.half, -args.width / 2, -self.edge, args.width / 2], "urbanBounds": [-self.outer, -self.ymax, -self.edge, self.ymax]},
             {"id": RURAL, "name": "Corredor interurbano", "bounds": [-self.edge, -args.width / 2, self.edge, args.width / 2]},
@@ -153,7 +159,7 @@ class Territory:
         p = tuple(round(n, 3) for n in point)
         key = (region, *p)
         if key not in self.nodes:
-            code = {BAR: "BCN", MAN: "MHT", RURAL: "INT"}[region]
+            code = CODES[region]
             self.nodes[key] = {"id": f"{code}-N{len(self.nodes) + 1:04d}", "region": region, "coordinates": p, "type": kind}
         elif kind != "intersection":
             self.nodes[key]["type"] = kind
@@ -161,7 +167,7 @@ class Territory:
 
     def road(self, region, points, width, lanes, kind, name, travel="both", start=None, end=None, ident=None):
         points = rounded(points)
-        code = {BAR: "BCN", MAN: "MHT", RURAL: "INT"}[region]
+        code = CODES[region]
         feature = {"id": ident or f"{code}-V{len(self.roads) + 1:04d}", "region": region,
                    "start": start or self.node(region, points[0]), "end": end or self.node(region, points[-1]),
                    "geometry": points, "polygon": deck(points, width),
@@ -254,6 +260,15 @@ class Territory:
                 travel = "eastbound" if direction == "E" else "westbound"
                 self.road(RURAL, samples if into_rural else samples[::-1], 7, 2, "connector", "Acceso " + suffix, travel,
                           urban_node if into_rural else rural_node, rural_node if into_rural else urban_node, f"INT-{direction}-{suffix}")
+                # Reuse the carriageway cross-section at the join instead of
+                # estimating it again from the taper's first or last chord.
+                boundary = 0 if into_rural else -1
+                polygon = self.roads[-1]["polygon"]
+                if into_rural:
+                    seam = len(polygon) // 2
+                    polygon[seam - 1:seam + 1] = rounded([right[boundary], left[boundary]])
+                else:
+                    polygon[0], polygon[-1] = rounded([right[boundary], left[boundary]])
         median = deck(axis, 5.2)
         self.decor.append({"id": "INT-MEDIAN", "layer": "median", "polygon": median})
         # Flare the outer edge of each entrance while preserving the two centerlines.
@@ -270,25 +285,30 @@ class Territory:
                 self.decor.append({"id": f"INT-FLARE-{cx:g}-{side}", "layer": "connections", "polygon": polygon})
 
     def park(self, region, polygon, park_type, name, block_id):
-        ident = f"{'BCN' if region == BAR else 'MHT'}-P{len(self.parks) + 1:03d}"
+        ident = f"{CODES[region]}-P{len(self.parks) + 1:03d}"
         x0, y0, x1, y1 = bounds(polygon)
         paths, water = [], []
-        if park_type == "central":
+        if park_type in ("central", "retreat"):
             dx, dy = x1 - x0, y1 - y0
             loop = [(0.13, 0.12), (0.33, 0.09), (0.66, 0.12), (0.84, 0.19), (0.85, 0.42), (0.83, 0.63),
                     (0.83, 0.83), (0.66, 0.91), (0.36, 0.89), (0.14, 0.80), (0.15, 0.55), (0.12, 0.28), (0.13, 0.12)]
             cross = [(0.14, 0.8), (0.32, 0.66), (0.54, 0.54), (0.68, 0.48), (0.85, 0.42)]
             fork = [(0.15, 0.55), (0.36, 0.48), (0.52, 0.36), (0.67, 0.24), (0.84, 0.19)]
-            paths = [([(x0 + a * dx, y0 + b * dy, 0.59) for a, b in line], width) for line, width in [(loop, 6), (cross, 4), (fork, 4)]]
+            def park_point(a, b):
+                if park_type == "central":
+                    return x0 + a * dx, y0 + b * dy
+                from madrid import across
+                return across(across(polygon[0], polygon[1], a), across(polygon[-1], polygon[-2], a), b)
+            paths = [([(*park_point(a, b), 0.59) for a, b in line], width) for line, width in [(loop, 6), (cross, 4), (fork, 4)]]
             for i in range(30):
                 t = math.tau * i / 30
                 wobble = 1 + 0.08 * math.sin(3 * t) + 0.06 * math.cos(5 * t)
-                water.append((x0 + dx * (0.56 + 0.155 * wobble * math.cos(t)), y0 + dy * (0.72 + 0.111 * wobble * math.sin(t))))
+                water.append(park_point(0.56 + 0.155 * wobble * math.cos(t), 0.72 + 0.111 * wobble * math.sin(t)))
         elif park_type != "plaza":
             paths = [([(x0 + (x1 - x0) * 0.18, (y0 + y1) / 2, 0.59), (x1 - (x1 - x0) * 0.18, (y0 + y1) / 2, 0.59)], 3.2)]
         self.parks.append({"id": ident, "region": region, "blockId": block_id, "type": park_type, "name": name,
                            "polygon": polygon, "area": round(abs(area(polygon)), 1), "paths": [{"geometry": rounded(line), "width": w} for line, w in paths], "water": rounded(water)})
-        for _ in range(600 if park_type == "central" else (12 if park_type == "plaza" else 32)):
+        for _ in range(680 if park_type == "retreat" else 600 if park_type == "central" else (12 if park_type == "plaza" else 32)):
             x, y = self.rng.uniform(x0 + 4, x1 - 4), self.rng.uniform(y0 + 4, y1 - 4)
             p = x, y
             if not inside(p, shrink(polygon, 0.91)) or (water and inside(p, shrink(water, 1.13))):
@@ -308,7 +328,7 @@ class Territory:
             return
         self.buildings.append({"id": ident, "region": region, "blockId": block_id, "polygon": polygon, "floors": floors,
                                "height": round(floors * floor_height + 0.8, 2), "base": 0.52, "style": style,
-                               "variant": palette, "color": (BAR_COLORS if region == BAR else MAN_COLORS)[palette],
+                               "variant": palette, "color": CITY_COLORS[region][palette],
                                "area": round(abs(area(polygon)), 1)})
 
     def parcels(self, region, grid):
@@ -438,6 +458,8 @@ class Territory:
             self.decor.append({"id": f"NAT-PATH-{direction:+d}", "layer": "trails", "polygon": deck(points, 3.8)})
 
     def terrain_height(self, x, y):
+        if y < -self.args.width / 2:
+            return self.southern_height(x, y)
         nx, ny = 144, 66
         u = (x / (2 * self.half) + 0.5) * nx
         v = (y / self.args.width + 0.5) * ny
@@ -448,10 +470,22 @@ class Territory:
         return a[2] * (1 - (v - j)) + b[2] * (u - i) + c[2] * (v - j - (u - i))
 
     def build(self):
+        from geography import build_geography
+        from madrid import lay_city, southern_highways, southern_terrain
+        from traffic import build_traffic
+
         grids = {region: self.city_roads(region) for region in (BAR, MAN)}
         self.highway()
+        self.corridors.append({"id": "BCN-MHT", "name": "Barcelona–Manhattan", "regions": [BAR, MAN],
+                               "portals": [self.endpoints[BAR], self.endpoints[MAN]],
+                               "forward": ["INT-E-BCN", *(f"INT-E-{j:02d}" for j in range(1, 5)), "INT-E-MHT"],
+                               "reverse": ["INT-W-MHT", *(f"INT-W-{j:02d}" for j in range(1, 5)), "INT-W-BCN"]})
         for region, grid in grids.items():
             self.parcels(region, grid)
+        self.nature()
+        lay_city(self)
+        southern_highways(self, grids)
+        southern_terrain(self)
         occupied = defaultdict(list)
         for b in self.buildings:
             x0, y0, x1, y1 = bounds(b["polygon"])
@@ -461,8 +495,9 @@ class Territory:
         self.trees = [tree for tree in self.trees if not any(
             inside(tree[1:3], poly) or min(distance_segment(tree[1:3], a, b) for a, b in zip(poly, poly[1:] + poly[:1])) < tree[4] * 3.7
             for poly in occupied[math.floor(tree[1] / 100), math.floor(tree[2] / 100)])]
-        self.nature()
+        build_geography(self)
         self.validate()
+        self.traffic = build_traffic(self)
 
     def validate(self):
         nodes = {n["id"]: n for n in self.nodes.values()}
@@ -489,15 +524,25 @@ class Territory:
         start, end = self.endpoints[BAR], self.endpoints[MAN]
         assert end in reachable(start, outgoing) and start in reachable(end, outgoing)
         assert len(reachable(start, outgoing)) == len(nodes) == len(reachable(start, incoming)), "Disconnected street nodes"
+        edges = {r["id"]: r for r in self.roads}
+        for corridor in self.corridors:
+            for key, terminals in [("forward", corridor["portals"]), ("reverse", corridor["portals"][::-1])]:
+                chain = [edges[item] for item in corridor[key]]
+                assert [chain[0]["start"], chain[-1]["end"]] == terminals
+                assert all(a["end"] == b["start"] for a, b in zip(chain, chain[1:]))
         for r in self.roads:
             r["connections"] = sorted((incident[r["start"]] | incident[r["end"]]) - {r["id"]})
-        identifiers = [f["id"] for f in [*nodes.values(), *self.roads, *self.blocks, *self.buildings, *self.parks, *self.decor, *self.regions]]
+        identifiers = [f["id"] for f in [*nodes.values(), *self.roads, *self.blocks, *self.buildings, *self.parks, *self.decor, *self.regions, *self.pois]]
         assert len(set(identifiers)) == len(identifiers)
         roads_by_region = defaultdict(list)
         for r in self.roads:
             if r["region"] != RURAL:
                 poly = [p[:2] for p in r["polygon"]]
-                roads_by_region[r["region"]].append((bounds(poly), poly))
+                if r["type"] == "roundabout":
+                    strips = [[poly[i], poly[i + 1], poly[-i - 2], poly[-i - 1]] for i in range(len(poly) // 2 - 1)]
+                    roads_by_region[MAD].extend((bounds(part), part) for part in strips)
+                else:
+                    roads_by_region[r["region"]].append((bounds(poly), poly))
         parcels = defaultdict(list)
         for b in self.buildings:
             poly = b["polygon"]
@@ -510,15 +555,22 @@ class Territory:
             parcels[b["blockId"]].append(poly)
         rural = [r for r in self.roads if r["region"] == RURAL]
         rural_segments = [(a, b, r["width"] / 2) for r in rural for a, b in zip(r["geometry"], r["geometry"][1:])]
-        minimum_clearance = min(p[2] - self.terrain_height(*p[:2]) for r in rural for p in [*r["geometry"], *r["polygon"]])
-        assert minimum_clearance > 0, "Road surface intersects terrain"
+        tunnel = next(p for p in self.pois if p["kind"] == "tunnel")
+        tunnel_extent = (min(p[0] for p in tunnel["polygon"]) - 3, max(p[0] for p in tunnel["polygon"]) + 3)
+        exposed = [(p[2] - self.terrain_height(*p[:2]), r["id"], p[:2]) for r in rural for p in [*r["geometry"], *r["polygon"]]
+                   if r.get("structureId") != "GEO-TUNEL" or not tunnel_extent[0] <= p[0] <= tunnel_extent[1]]
+        minimum_clearance = min(exposed)
+        assert minimum_clearance[0] > 0, ("Road surface intersects terrain", minimum_clearance)
+        city_clearance = min((p[2] - self.terrain_height(*p[:2]), r["id"], p[:2]) for r in self.roads if r["region"] != RURAL for p in r["geometry"])
+        assert city_clearance[0] > 0, ("Urban road is buried", city_clearance)
         max_grade = max(abs(a[2] - b[2]) / math.dist(a[:2], b[:2]) for a, b, _ in rural_segments)
-        for direction in ("eastbound", "westbound"):
-            carriageway = [r for r in rural if r["type"] == "highway" and r["direction"] == direction]
-            assert len(carriageway) == 4 and all(r["lanes"] == 2 and r["width"] == 7 for r in carriageway)
-            for a, b in zip(carriageway, carriageway[1:]):
-                seam = len(a["polygon"]) // 2
-                assert a["end"] == b["start"] and a["polygon"][seam - 1:seam + 1] == [b["polygon"][0], b["polygon"][-1]], "Break between carriageway strips"
+        for corridor in self.corridors:
+            for key in ("forward", "reverse"):
+                carriageway = [edges[item] for item in corridor[key]]
+                assert len(carriageway) == 6 and all(r["lanes"] == 2 and r["width"] == 7 for r in carriageway)
+                for a, b in zip(carriageway, carriageway[1:]):
+                    seam = len(a["polygon"]) // 2
+                    assert a["end"] == b["start"] and a["polygon"][seam - 1:seam + 1] == [b["polygon"][0], b["polygon"][-1]], "Break between carriageway strips"
         for reg, x, y, _, scale, _ in self.trees:
             if reg == RURAL:
                 assert all(distance_segment((x, y), a, b) > width + 2 + scale * 4 for a, b, width in rural_segments), ("Roadside tree", x, y)
@@ -527,30 +579,49 @@ class Territory:
                     if r0 - 3 < x < r1 + 3 and s0 - 3 < y < s1 + 3:
                         assert not inside((x, y), road), ("Urban tree inside a road", x, y)
         self.validation = {"uniqueIdentifiers": len(identifiers), "roadGraphStronglyConnected": True,
-                           "barcelonaManhattanBothDirections": True, "buildingOverlapChecks": "passed",
+                           "barcelonaManhattanBothDirections": True, "threeCitiesBothDirections": True, "buildingOverlapChecks": "passed",
                            "roadBuildingIntersectionChecks": "passed", "treeCenterAndHighwayClearanceChecks": "passed",
-                           "carriagewayStripContinuity": "passed", "minimumRoadTerrainClearanceM": round(minimum_clearance, 3),
+                           "carriagewayStripContinuity": "passed", "minimumRoadTerrainClearanceM": round(minimum_clearance[0], 3),
+                           "minimumUrbanRoadTerrainClearanceM": round(city_clearance[0], 3),
                            "maximumInterurbanGradePercent": round(max_grade * 100, 2)}
 
     def metadata(self):
+        from geography import elevation_offset
         diag, _, a, b = self.diagonal
         park = next(f for f in self.parks if f["type"] == "central")
         x0, y0, x1, y1 = bounds(park["polygon"])
         mid_bar, mid_man = -(self.outer + self.edge) / 2, (self.outer + self.edge) / 2
-        return {"name": "SmartTraffic", "version": 1, "seed": self.args.seed, "units": "m", "unitScale": 1,
-                "bounds": [-self.half, -self.args.width / 2, self.half, self.args.width / 2],
-                "dimensions": {"length": self.args.length, "width": self.args.width, "urbanGap": self.args.gap},
+        rx0, ry0, rx1, ry1 = bounds(next(f for f in self.parks if f["type"] == "retreat")["polygon"])
+        wide = self.args.width / 2 - self.south
+        pov = self.axis(self.edge * .18)
+        landmarks = {poi["id"]: poi for poi in self.pois}
+        def focus(ident, key, span, center=None):
+            site = landmarks[ident]
+            a,b,c,d = bounds(site["polygon"])
+            return {"id": key, "name": site["name"], "target": [*(center or site.get("center", [(a+c)/2, (b+d)/2])), site["elevation"]], "span": span}
+
+        return {"name": "SmartTraffic", "version": 3, "seed": self.args.seed, "units": "m", "unitScale": 1,
+                "bounds": [-self.half, self.south, self.half, self.args.width / 2], "outline": self.outline,
+                "cityElevations": self.levels,
+                "dimensions": {"length": self.args.length, "width": wide, "northernWidth": self.args.width, "urbanGap": self.args.gap},
                 "coordinates": {"type": "local-cartesian", "origin": [0, 0, 0], "x": "east", "y": "north", "z": "up", "gltf": "[x,z,-y]"},
                 "highway": {"laneWidth": 3.5, "lanesPerCarriageway": 2, "medianWidth": 5.2, "externalShoulderWidth": 2,
-                            "portals": self.endpoints},
+                            "portals": self.endpoints, "corridors": [{k: v for k, v in c.items() if k != "southernLoop"} for c in self.corridors]},
+                "traffic": {"vehicles": len(self.traffic["vehicles"]), "routes": len(self.traffic["routes"]), "cycleSeconds": self.traffic["cycleSeconds"]},
                 "locations": [
-                    {"id": "world", "name": "Territorio completo", "target": [0, 0, 0], "span": self.args.length * 1.025},
-                    {"id": "barcelona", "name": "Barcelona", "target": [mid_bar, 0, 0], "span": self.ymax * 2.35},
-                    {"id": "manhattan", "name": "Manhattan", "target": [mid_man, 0, 15], "span": self.ymax * 2.35},
-                    {"id": "highway", "name": "Carretera interurbana", "target": [0, 0, 0], "span": self.args.gap * 1.27},
-                    {"id": "central-park", "name": "Parque Central", "target": [(x0 + x1) / 2, (y0 + y1) / 2, 1], "span": (y1 - y0) * 1.4},
-                    {"id": "diagonal", "name": "Avinguda Diagonal", "target": [0.5 * (a + b), diag(0.5 * (a + b)), 8], "span": 765},
-                    {"id": "panorama", "name": "Panorámica vial", "target": list(self.axis(self.edge * 0.32)), "span": 420},
+                    {"id": "world", "name": "Territorio completo", "target": [0, (self.south + self.args.width / 2) / 2, 0], "span": self.args.length * 1.025, "verticalSpan": wide * 1.04},
+                    {"id": "barcelona", "name": "Barcelona", "target": [mid_bar, 80, self.levels[BAR]], "span": self.ymax * 2.5},
+                    {"id": "manhattan", "name": "Manhattan", "target": [mid_man, 0, 15 + self.levels[MAN]], "span": self.ymax * 2.35},
+                    {"id": "madrid", "name": "Madrid", "target": [0, self.madrid_y, 9 + self.levels[MAD]], "span": 2330},
+                    {"id": "highway", "name": "Red interurbana", "target": [0, self.madrid_y * .39, 0], "span": (self.outer + self.edge) * 1.13, "verticalSpan": -self.madrid_y * .93},
+                    {"id": "central-park", "name": "Parque Central", "target": [(x0 + x1) / 2, (y0 + y1) / 2, 1 + self.levels[MAN]], "span": (y1 - y0) * 1.4},
+                    {"id": "retiro", "name": "Parque del Retiro", "target": [(rx0 + rx1) / 2, (ry0 + ry1) / 2, 1 + self.levels[MAD]], "span": max(rx1 - rx0, ry1 - ry0) * 1.42},
+                    {"id": "glorieta", "name": "Glorieta de la Villa", "target": [0, self.madrid_y, 0.6 + self.levels[MAD]], "span": 205},
+                    {"id": "diagonal", "name": "Avinguda Diagonal", "target": [0.5 * (a + b), diag(0.5 * (a + b)), 8+self.levels[BAR]], "span": 765},
+                    {"id": "panorama", "name": "Panorámica vial", "target": [*pov[:2], pov[2]+elevation_offset(self,*pov[:2])], "span": 420},
+                    focus("GEO-LAGO", "lake", 1770), focus("GEO-UROS", "islands", 230), focus("GEO-PUENTE", "bridge", 495),
+                    focus("GEO-MIRADOR", "lookout", 480), focus("GEO-TUNEL", "tunnel", 840),
+                    focus("BCN-EST-CAMP", "camp", 375), focus("MAD-EST-BER", "bernabeu", 375),
                 ], "validation": self.validation}
 
     def write(self, root):
@@ -558,9 +629,9 @@ class Territory:
         data.mkdir(exist_ok=True, parents=True)
         vertices = {}
         terrain = [[tone, *(vertices.setdefault(tuple(round(v, 3) for v in vertex), len(vertices)) for vertex in face)]
-                   for tone, face in self.terrain]
+                   for tone, face in self.render_terrain]
         files = {"road_network": {"nodes": list(self.nodes.values()), "edges": self.roads}, "buildings": self.buildings,
-                 "parks": self.parks, "blocks": self.blocks, "regions": self.regions, "world_metadata": self.metadata(),
+                 "parks": self.parks, "blocks": self.blocks, "regions": self.regions, "world_metadata": self.metadata(), "traffic": self.traffic, "points_of_interest": self.pois,
                  "landscape": {"terrainVertices": list(vertices), "terrain": terrain, "features": self.decor, "trees": self.trees, "palette": TERRAIN_COLORS}}
         for name, value in files.items():
             (data / f"{name}.json").write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n", encoding="utf-8", newline="\n")
@@ -574,9 +645,9 @@ class Territory:
             out.append(f'<polygon {f"id={chr(34)}{ident}{chr(34)} " if ident else ""}fill="{color}" points="{vertices(points)}"/>')
 
         v = self.metadata()["dimensions"]
-        out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{-self.half} {-v["width"] / 2} {v["length"]} {v["width"]}" role="img" aria-labelledby="title">',
+        out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{-self.half} {-self.args.width / 2} {v["length"]} {v["width"]}" role="img" aria-labelledby="title">',
                '<title id="title">SmartTraffic · Plano catastral</title>', '<g id="terrain">']
-        for tone, face in self.terrain:
+        for tone, face in self.render_terrain:
             polygon(face, TERRAIN_COLORS[tone])
         out.extend(['</g>', '<g id="blocks">'])
         for block in self.blocks:
@@ -595,10 +666,19 @@ class Territory:
         for _, x, y, _, scale, _ in self.trees:
             out.append(f'<circle cx="{x}" cy="{-y}" r="{scale * 3.25:.2f}"/>')
         out.extend(['</g>', '<g id="roads">'])
+        for feature in self.pois:
+            if feature["kind"] in ("lake", "river"):
+                polygon(feature["polygon"], "#75a2b4" if feature["kind"] == "lake" else "#6695ab", feature["id"])
         for d in self.decor:
             polygon(d["polygon"], {"median": "#86a66d", "shoulders": "#7d827d", "connections": "#565f62", "trails": "#dbc9a2"}[d["layer"]], d["id"])
         for r in self.roads:
             polygon(r["polygon"], "#565f62" if r["region"] == RURAL else "#a0a4a0", r["id"])
+        out.extend(['</g>', '<g id="landmarks">'])
+        colors = {"stadium":"#899ba3", "mountain":"none", "tunnel":"none", "bridge":"#a4a397", "lookout":"#9fab74",
+                  "pier":"#98714e", "islands":"#b79758", "boat":"#f4e5b8"}
+        for feature in self.pois:
+            if feature["kind"] in colors:
+                polygon(feature["polygon"], colors[feature["kind"]], feature["id"])
         out.extend(['</g>', '</svg>'])
         target.parent.mkdir(exist_ok=True, parents=True)
         target.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")

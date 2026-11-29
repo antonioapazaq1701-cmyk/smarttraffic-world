@@ -59,6 +59,8 @@ button svg { flex: none; }
 .place-marker.world { background: #dbe9db; color: #396450; }
 .place-marker.bar { background: #efe2d7; color: #986049; }
 .place-marker.man { background: #dce8e8; color: #4e757b; }
+.place-marker.mad { background: #eee4d0; color: #87633d; }
+.place-marker.water { background: #deedf0; color: #48748a; }
 .place-marker.road { background: #e9eadd; color: #53664f; }
 .place-arrow { margin-left: auto; opacity: .56; }
 .layer-list { display: grid; }
@@ -95,6 +97,14 @@ button svg { flex: none; }
 .stage > canvas, .scene3d { width: 100%; height: 100%; display: block; position: absolute; inset: 0; touch-action: none; outline-offset: -4px; }
 .stage > canvas { cursor: grab; }
 .stage > canvas:active { cursor: grabbing; }
+.stage > .traffic-map { pointer-events: none; }
+.traffic-controls { position: absolute; z-index: 1; left: 15px; top: 15px; display: flex; align-items: center; gap: 2px; padding: 2px;
+  border: 1px solid #c7d5c7; border-radius: 7px; background: #fbfdf6; box-shadow: 0 2px 8px #2d43301b; }
+.traffic-controls .select { height: 31px; border: 0; background: transparent; }
+.traffic-controls .select select { padding-left: 6px; padding-right: 25px; min-width: 57px; }
+.traffic-controls .icon-button { width: 36px; height: 35px; }
+.stage .notice, .stage .detail-status { top: 64px; }
+.stage .traffic-error { top: 98px; }
 .scene3d canvas { touch-action: none; outline-offset: -4px; }
 .map-controls { position: absolute; right: 15px; top: 15px; display: grid; gap: 8px; pointer-events: none; }
 .map-controls > * { pointer-events: auto; }
@@ -109,7 +119,7 @@ button svg { flex: none; }
 .scale i { border: solid #415e4d; border-width: 0 1px 2px; height: 5px; }
 .minimap { position: absolute; bottom: 14px; right: 15px; width: 180px; border: 1px solid #c7d5c7; padding: 6px; box-shadow: 0 2px 9px #2d433018; background: #f8fbf2; border-radius: 7px; display: grid; gap: 5px; }
 .minimap > span { color: #40594c; font-size: 11px; font-weight: 650; margin-left: 1px; }
-.minimap button { width: 100%; display: block; padding: 0; aspect-ratio: 2.25; background: #e2ead8; border: 1px solid #d2ddc7; border-radius: 3px; overflow: hidden; }
+.minimap button { width: 100%; display: block; padding: 0; aspect-ratio: 1.55; background: #e2ead8; border: 1px solid #d2ddc7; border-radius: 3px; overflow: hidden; }
 .minimap svg { display: block; width: 100%; height: 100%; }
 .statusbar { display: flex; align-items: center; gap: 12px; justify-content: space-between; min-height: 34px; background: var(--paper); padding: 4px 13px; border-top: 1px solid var(--line); font-size: 11px; }
 .totals, .coordinates { display: flex; gap: 13px; align-items: center; }
@@ -161,6 +171,7 @@ button svg { flex: none; }
   .selection-trigger span { display: none; }
   .minimap { width: 123px; right: 8px; bottom: 8px; padding: 4px; }
   .map-controls { right: 8px; top: 8px; }
+  .traffic-controls { left: 8px; top: 8px; }
   .scale { left: 8px; bottom: 8px; }
   .stage-message { flex-wrap: wrap; min-width: min(260px, 82vw); }
   .statusbar { gap: 5px; padding: 4px 7px; }
