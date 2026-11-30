@@ -3,7 +3,7 @@ import { Canvas, events, useFrame, useThree, type RootState, type ThreeEvent } f
 import { Line, OrbitControls, type OrbitControlsProps } from '@react-three/drei';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { Color, DirectionalLight, DynamicDrawUsage, InstancedMesh, LinearToneMapping, Material, Matrix4, Mesh, Object3D, OrthographicCamera, PerspectiveCamera, Texture, Vector3 } from 'three';
+import { Color, DirectionalLight, DynamicDrawUsage, Frustum, InstancedMesh, LinearToneMapping, Material, Matrix4, Mesh, Object3D, OrthographicCamera, PerspectiveCamera, Sphere, Texture, Vector3 } from 'three';
 import { asset, featureLayer, fitScale, hit, type World, type Location, type Layers, type Selection, type ViewAction, type Viewport, type Orientation, type Quality, type Region, type Layer } from './data';
 import type { ElementRef } from 'react';
 import type { TrafficClock, Vehicle } from './traffic';
@@ -98,17 +98,16 @@ function VehicleInstances({ model, clock, vehicles, quality }: { model: Model; c
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const batches = useMemo(() => {
     const group = new Object3D();
-    const byVehicle = new Map<string, { index: number; parts: { mesh: InstancedMesh; relative: Matrix4 }[] }>();
+    const byKind = new Map<string, { count: number; colors: string[]; parts: { mesh: InstancedMesh; relative: Matrix4; body: boolean }[] }>();
     const parts: InstancedMesh[] = [];
-    if (model.retired) return { group, byVehicle, parts };
-    const color = new Color();
+    if (model.retired) return { group, byKind, parts };
     model.scene.updateMatrixWorld(true);
     for (const item of model.scene.children) {
       const kind = item.userData.model_id;
       const fleet = vehicles.filter(vehicle => vehicle.model === kind);
       if (!fleet.length) continue;
       const inverse = item.matrixWorld.clone().invert();
-      const instances: { mesh: InstancedMesh; relative: Matrix4 }[] = [];
+      const instances: { mesh: InstancedMesh; relative: Matrix4; body: boolean }[] = [];
       item.traverse(node => {
         if (!(node instanceof Mesh)) return;
         const mesh = new InstancedMesh(node.geometry, node.material, fleet.length);
@@ -116,18 +115,23 @@ function VehicleInstances({ model, clock, vehicles, quality }: { model: Model; c
         mesh.frustumCulled = false;
         mesh.receiveShadow = true;
         const material = Array.isArray(node.material) ? node.material[0] : node.material;
-        if (material.name === 'Vehicle Body') fleet.forEach((vehicle, index) => mesh.setColorAt(index, color.set(vehicle.color)));
+        const body = material.name === 'Vehicle Body';
+        if (body) mesh.setColorAt(0, new Color());
+        mesh.count = 0;
         const relative = new Matrix4().multiplyMatrices(inverse, node.matrixWorld);
         group.add(mesh);
         parts.push(mesh);
-        instances.push({ mesh, relative });
+        instances.push({ mesh, relative, body });
       });
-      fleet.forEach((vehicle, index) => byVehicle.set(vehicle.id, { index, parts: instances }));
+      byKind.set(kind, { count: 0, colors: [], parts: instances });
     }
-    return { group, byVehicle, parts };
+    return { group, byKind, parts };
   }, [model, vehicles]);
   const transform = useMemo(() => new Object3D(), []);
   const matrix = useMemo(() => new Matrix4(), []);
+  const frustum = useMemo(() => new Frustum(), []);
+  const sphere = useMemo(() => new Sphere(), []);
+  const tint = useMemo(() => new Color(), []);
   const interval = quality === 'low' ? 1000 / 24 : quality === 'high' ? 1000 / 45 : 1000 / 30;
   useLayoutEffect(() => {
     const release = clock.subscribe(invalidate);
@@ -139,19 +143,41 @@ function VehicleInstances({ model, clock, vehicles, quality }: { model: Model; c
       for (const batch of batches.parts) batch.dispose();
     };
   }, [batches, clock, invalidate]);
-  useFrame(() => {
+  useFrame(({camera}) => {
     const now = performance.now();
-    clock.each(now, (vehicle, _, [x, y, z, heading]) => {
-      const item = batches.byVehicle.get(vehicle.id);
-      if (!item) return;
+    frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const batch of batches.byKind.values()) batch.count = 0;
+    clock.each(now, (vehicle, model, [x, y, z, heading]) => {
+      sphere.center.set(x, z + model.height / 2, -y);
+      sphere.radius = (model.length + model.height) / 2;
+      if (!frustum.intersectsSphere(sphere)) return;
+      const batch = batches.byKind.get(vehicle.model);
+      if (!batch) return;
+      const index = batch.count++;
       transform.position.set(x, z, -y);
       transform.rotation.y = heading;
       transform.updateMatrix();
-      for (const { mesh, relative } of item.parts) {
-        mesh.setMatrixAt(item.index, matrix.multiplyMatrices(transform.matrix, relative));
+      const recolor = batch.colors[index] !== vehicle.color;
+      if (recolor) tint.set(vehicle.color);
+      for (const { mesh, relative, body } of batch.parts) {
+        mesh.setMatrixAt(index, matrix.multiplyMatrices(transform.matrix, relative));
+        if (body && recolor) {
+          mesh.setColorAt(index, tint);
+          mesh.instanceColor!.needsUpdate = true;
+        }
       }
+      batch.colors[index] = vehicle.color;
     });
-    for (const mesh of batches.parts) mesh.instanceMatrix.needsUpdate = true;
+    for (const batch of batches.byKind.values()) {
+      for (const { mesh } of batch.parts) {
+        mesh.count = batch.count;
+        if (batch.count) {
+          mesh.instanceMatrix.clearUpdateRanges();
+          mesh.instanceMatrix.addUpdateRange(0, batch.count * 16);
+          mesh.instanceMatrix.needsUpdate = true;
+        }
+      }
+    }
     if (clock.playing && !timer.current) {
       timer.current = setTimeout(() => {
         timer.current = undefined;

@@ -68,12 +68,20 @@ function paint(ctx: CanvasRenderingContext2D, world: World, camera: Camera, widt
     ctx.restore();
     for (const f of world.landscape.features) if (f.layer === 'trails') fill(ctx, f.polygon, '#e1d2ac');
   }
-  if (layers.landmarks) for (const f of world.landmarks) {
+  if (layers.landmarks) for (const f of [...world.landmarks].reverse()) {
     if (f.featureType === 'lake') {
       fill(ctx, f.polygon, '#75a2b4');
       ctx.lineWidth = 1 / scale;
       ctx.strokeStyle = '#466f81';
       ctx.stroke();
+    }
+    if (f.featureType === 'lake' && scale > .25) {
+      f.shoreBands?.forEach((band, i) => fill(ctx, band, i ? '#78a3aa' : '#8caeac'));
+    }
+    if (f.featureType === 'island') {
+      fill(ctx, f.polygon, '#c5b791');
+      const [cx,cy] = f.center!;
+      fill(ctx, f.polygon.map(([a,b]) => [cx+(a-cx)*.87,cy+(b-cy)*.87]), '#91a179');
     }
     if (f.featureType === 'river') fill(ctx, f.polygon, '#6695ab');
   }
@@ -144,13 +152,23 @@ function paint(ctx: CanvasRenderingContext2D, world: World, camera: Camera, widt
     if (f.featureType === 'stadium' && f.center && f.dimensions) {
       const [x, y] = f.center, [rx, ry] = f.dimensions;
       fill(ctx, f.polygon, f.style === 'camp' ? '#9a7267' : '#83949b');
+      ctx.save();
+      ctx.translate(x,y); ctx.rotate(f.heading ?? 0);
       ctx.fillStyle = '#52697b';
       ctx.beginPath();
-      ctx.ellipse(x, y, rx * .73, ry * .70, 0, 0, 2 * Math.PI);
+      ctx.ellipse(0, 0, rx * .73, ry * .70, 0, 0, 2 * Math.PI);
       ctx.fill();
       ctx.fillStyle = '#82ac70';
-      ctx.fillRect(x - rx * .46, y - ry * .40, rx * .92, ry * .80);
-      if (f.geometry) { ctx.beginPath(); trace(ctx, f.geometry, false); ctx.lineWidth = 10; ctx.strokeStyle = '#aa9e8b'; ctx.stroke(); }
+      ctx.fillRect(-rx * .46, -ry * .40, rx * .92, ry * .80);
+      ctx.strokeStyle = '#d4e2c5'; ctx.lineWidth = .5;
+      ctx.strokeRect(-rx*.46,-ry*.4,rx*.92,ry*.8);
+      ctx.restore();
+    } else if (f.structures) {
+      fill(ctx, f.polygon, '#bcc7a3');
+      for (const wing of f.structures) {
+        fill(ctx, wing.polygon, wing.role === 'court' ? '#be8966' : f.featureType === 'hospital' ? '#86aba6' : '#b48d73');
+        ctx.strokeStyle = '#716c5d'; ctx.lineWidth = .65; ctx.stroke();
+      }
     } else if (f.featureType === 'tunnel') {
       ctx.beginPath();
       trace(ctx, f.polygon);
@@ -166,11 +184,23 @@ function paint(ctx: CanvasRenderingContext2D, world: World, camera: Camera, widt
         ctx.fillStyle = '#b79758';
         ctx.fill();
       }
-    } else if (f.featureType === 'pier') fill(ctx, f.polygon, '#98714e');
+      for (const path of f.walkways ?? []) {
+        ctx.beginPath(); trace(ctx,path,false); ctx.strokeStyle='#a68556'; ctx.lineWidth=1.6; ctx.stroke();
+      }
+    } else if (f.featureType === 'pier') {
+      fill(ctx, f.polygon, '#98714e');
+      for (const path of f.fingers ?? []) {
+        ctx.beginPath(); trace(ctx,path,false); ctx.strokeStyle='#98714e'; ctx.lineWidth=3.4; ctx.stroke();
+      }
+    }
     else if (f.featureType === 'lookout') fill(ctx, f.polygon, '#97a66d');
     else if (f.featureType === 'boat') fill(ctx, f.polygon, '#f4e5b8');
-    else if (f.featureType === 'bridge') {
+    else if (f.featureType === 'bridge' && layers.roads) {
       ctx.beginPath(); trace(ctx, f.polygon); ctx.lineWidth = Math.max(0.9 / scale, 1); ctx.strokeStyle = '#d9c7ab'; ctx.stroke();
+    }
+    for (const path of f.paths ?? []) {
+      ctx.beginPath(); trace(ctx,path,false); ctx.lineWidth=f.featureType === 'stadium' ? 7 : 3;
+      ctx.strokeStyle='#d7c5a4'; ctx.stroke();
     }
   }
   ctx.lineWidth = 1 / scale;
@@ -210,8 +240,13 @@ function paint(ctx: CanvasRenderingContext2D, world: World, camera: Camera, widt
       label(park.name, park.target[0], park.target[1], 12, '#3f5c3f');
     }
   }
+  if (layers.landmarks && scale > .9) {
+    for (const f of world.landmarks) if (f.center && ['hospital','school','sports','library'].includes(f.featureType)) {
+      label(f.name, f.center[0], f.center[1], 11, '#3f5146');
+    }
+  }
   if (layers.landmarks && scale > 0.068 && scale < 3.1) {
-    const shown = new Set(scale > .27 ? ['lake','lookout','camp','bernabeu','islands','bridge'] : ['lake']);
+    const shown = new Set(scale > .27 ? ['lake','lookout','camp','bernabeu','islands','bridge','university','island'] : ['lake']);
     for (const place of world.metadata.locations.filter(p => shown.has(p.id))) {
       label(place.name, place.target[0], place.target[1] + (place.id === 'lake' ? 125 : 26), place.id === 'lake' ? 14 : 12, '#294d58');
     }

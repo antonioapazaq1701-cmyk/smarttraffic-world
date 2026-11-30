@@ -18,7 +18,11 @@ npm run dev
 
 Abre la URL impresa por Vite. Para comprobar la compilación de producción, ejecuta `npm run build` y `npm run preview`. La compilación reúne el visor y los archivos territoriales en `web/dist`.
 
-El mapa 2D permite desplazar y acercar la vista, consultar fichas y buscar por nombre o identificador. La escena 3D conserva la ficha y ofrece cámaras orbital, isométrica y cenital. Desde el selector se puede ir al Retiro, a los estadios, al lago, a las islas de totora o al parque mirador. Los controles sobre el mapa pausan o reanudan el mismo reloj en ambos modos y ajustan su velocidad entre 0,5× y 4×. Las capas **Vehículos** y **Puntos de interés** se pueden ocultar desde el panel.
+El mapa 2D permite desplazar y acercar la vista, consultar fichas y buscar por nombre o identificador. La escena 3D conserva la ficha y ofrece cámaras orbital, isométrica y cenital. Desde el selector se puede ir al Retiro, a los estadios, al lago, a las islas de totora, a la Isla del Sol, a la Ciudad Universitaria UNA Puno o al parque mirador. Los controles sobre el mapa pausan o reanudan el mismo reloj en ambos modos y ajustan su velocidad entre 0,5× y 4×. Las capas **Vehículos** y **Puntos de interés** se pueden ocultar desde el panel.
+
+El Camp Nou ocupa una supermanzana de Barcelona. El Bernabéu se encuentra en la trama radial de Madrid. Cada ciudad cuenta con un hospital y un colegio. En Manhattan, el campus ficticio inspirado en la Universidad Nacional del Altiplano de Puno distribuye sus facultades, biblioteca, laboratorios y zona deportiva entre tres manzanas.
+
+El desvío Barcelona–Madrid sube al Parque Mirador. Desde la carretera Madrid–Manhattan se accede a la Isla del Sol por un puente de 480 m. Siete plataformas de totora y dos embarcaderos completan el lago. La flota incluye 335 vehículos en 21 circuitos urbanos e interurbanos.
 
 ## Escena y plano
 
@@ -42,7 +46,7 @@ Desde la raíz, ejecuta lo siguiente con Blender 5.3. En Windows agrega la ruta 
 blender -b --factory-startup --python-exit-code 1 --python scripts/generate_world.py -- --seed 1701 --render-size 1420
 ```
 
-El script guarda la escena y el bucle editable en Blender, empaqueta las texturas, exporta los GLB y produce veinte renders en PNG. Para regenerar exclusivamente los datos vectoriales con Python 3, ejecuta `python scripts/generate_world.py --data-only`. Si solo necesitas los renders, ejecuta `blender -b --python-exit-code 1 --python scripts/generate_world.py -- --renders-only --render-size 1420`.
+El script guarda la escena y el bucle editable en Blender, empaqueta las texturas, exporta los GLB y produce veintitrés renders en PNG. Para regenerar exclusivamente los datos vectoriales con Python 3, ejecuta `python scripts/generate_world.py --data-only`. Si solo necesitas los renders, ejecuta `blender -b --python-exit-code 1 --python scripts/generate_world.py -- --renders-only --render-size 1420`.
 
 Los argumentos `--length`, `--width`, `--gap` y `--city-depth` se expresan en metros. `--width` mide el tramo norte heredado. La extensión hacia Madrid añade 2,74 km al tramo norte. `--density` controla la ocupación de lotes entre 0 y 1. `--bar-min`, `--bar-max` y `--tower-max` controlan alturas en pisos. `--output` permite producir una variante en otra carpeta y `--skip-renders` omite el renderizado. El motor por defecto es Eevee y `--engine cycles` activa Cycles. `--help` enumera los parámetros.
 

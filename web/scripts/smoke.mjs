@@ -52,7 +52,7 @@ async page => {
   await page.getByRole('button', { name: 'Lago Altoandino', exact: true }).click();
   if (await camera.inputValue() !== 'lake') throw new Error('El acceso directo al lago no cambió la cámara.');
   await page.waitForTimeout(600);
-  for (const id of ['BCN-EST-CAMP', 'MAD-EST-BER', 'GEO-MUELLE-1', 'GEO-TUNEL']) {
+  for (const id of ['BCN-EST-CAMP', 'MAD-EST-BER', 'GEO-MUELLE-1', 'GEO-TUNEL', 'MHT-UNA', 'BCN-HOSP', 'MAD-COL', 'GEO-ISLA-SOL', 'GEO-PUENTE-ISLA']) {
     await search.fill(id);
     await search.press('Enter');
     await panel.getByText(id, { exact: true }).waitFor();
@@ -156,6 +156,15 @@ async page => {
   await page.locator('.scene3d[data-ready="true"] canvas').waitFor();
   await page.waitForTimeout(1350);
   await page.screenshot({ path: '../output/playwright/visor_3d.png' });
+  for (const [location,file,id] of [['university','universidad','MHT-UNA'],['island','isla_natural','GEO-ISLA-SOL']]) {
+    await search.fill(id);
+    await search.press('Enter');
+    await panel.getByText(id, {exact:true}).waitFor();
+    await camera.selectOption(location);
+    await page.waitForTimeout(1200);
+    await page.locator('.scene3d[data-ready="true"] canvas').waitFor();
+    await page.screenshot({path:`../output/playwright/visor_${file}_3d.png`});
+  }
   await camera.selectOption('panorama');
   await page.waitForTimeout(900);
   const renderer = await page.locator('.scene3d canvas').evaluate(el => {

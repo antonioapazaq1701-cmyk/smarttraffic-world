@@ -52,6 +52,7 @@ function MiniMap({ world, viewport, onPan }: { world: World; viewport?: Viewport
         {avenue.map(r => <polyline key={r.id} points={r.geometry.map(p => `${p[0]},${-p[1]}`).join(' ')} stroke="#4d6564" strokeWidth="43" fill="none" />)}
         {world.parks.filter(p => p.type === 'central' || p.type === 'retreat').map(p => <polygon key={p.id} points={p.polygon.map(v => `${v[0]},${-v[1]}`).join(' ')} fill="#69875e" />)}
         {world.landmarks.filter(p => p.featureType === 'lake').map(p => <polygon key={p.id} points={p.polygon.map(v => `${v[0]},${-v[1]}`).join(' ')} fill="#779eae" />)}
+        {world.landmarks.filter(p => p.featureType === 'island').map(p => <polygon key={p.id} points={p.polygon.map(v => `${v[0]},${-v[1]}`).join(' ')} fill="#87976b" />)}
         <rect x={cx - vx / 2} y={cy - vy / 2} width={vx} height={vy} fill="#fcffed49" stroke="#2e5a49" vectorEffect="non-scaling-stroke" strokeWidth="1.5" />
         <line x1={cx - 95} x2={cx + 95} y1={cy} y2={cy} stroke="#294c3d" vectorEffect="non-scaling-stroke" />
         <line x1={cx} x2={cx} y1={cy - 95} y2={cy + 95} stroke="#294c3d" vectorEffect="non-scaling-stroke" />
@@ -83,6 +84,8 @@ function Details({ item, onClear }: { item?: Selection; onClear: () => void }) {
   if (item.kind === 'park') fields.push(['Manzana', item.blockId], ['Superficie', `${number.format(item.area)} m²`], ['Senderos', item.paths.length]);
   if (item.kind === 'landmark') {
     fields.push(['Tipo', landmarkTypes[item.featureType]], ['Cota local', `${number.format(item.elevation)} m`]);
+    if (item.blockId) fields.push(['Manzana', item.blockId]);
+    if (item.paths?.length) fields.push(['Accesos peatonales', item.paths.length]);
     if (item.area > 10) fields.push(['Superficie', `${number.format(item.area)} m²`]);
     if (item.roadIds?.length) fields.push(['Vías asociadas', item.roadIds.join(', ')]);
   }
@@ -98,7 +101,7 @@ function FeatureSearch({ world, onChoose }: { world: World; onChoose: (item: Sel
   const q = query.trim().toLocaleLowerCase('es');
   const matches = useMemo(() => {
     if (q.length < 2) return [];
-    const items = [...world.lookup.values()].filter(item => (item.id + ' ' + (item.kind === 'building' ? item.style : item.name)).toLocaleLowerCase('es').includes(q));
+    const items = [...world.lookup.values()].filter(item => (item.id + ' ' + (item.kind === 'building' ? item.style : item.kind === 'landmark' ? item.name + ' ' + landmarkTypes[item.featureType] : item.name)).toLocaleLowerCase('es').includes(q));
     return items.sort((a, b) => Number(b.id.toLowerCase() === q) - Number(a.id.toLowerCase() === q)).slice(0, 7);
   }, [q, world]);
   const choose = (item: Selection) => { onChoose(item); setQuery(''); setOpen(false); };
@@ -148,7 +151,7 @@ function Viewer({ world }: { world: World }) {
   const counter = useRef(0);
   const location = world.metadata.locations.find(l => l.id === locationId) as Location;
   const region = locationId === 'barcelona' || locationId === 'diagonal' || locationId === 'camp' ? 'CITY_BARCELONA'
-    : locationId === 'manhattan' || locationId === 'central-park' ? 'CITY_MANHATTAN'
+    : locationId === 'manhattan' || locationId === 'central-park' || locationId === 'university' ? 'CITY_MANHATTAN'
     : locationId === 'madrid' || locationId === 'retiro' || locationId === 'glorieta' || locationId === 'bernabeu' ? 'CITY_MADRID'
     : locationId === 'highway' || locationId === 'panorama' ? 'INTERURBAN_ZONE' : undefined;
   const totals = useMemo(() => {

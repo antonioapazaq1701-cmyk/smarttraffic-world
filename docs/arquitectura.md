@@ -6,12 +6,12 @@
 
 El origen local `[0, 0, 0]` conserva la referencia entre Barcelona y Manhattan. Los ejes de datos y de Blender son X hacia el este, Y hacia el norte y Z hacia arriba. Una unidad equivale a un metro. glTF y Three.js usan `[X, Z, -Y]`. El SVG usa `[X, -Y]`. El territorio es ficticio y sus coordenadas son cartesianas locales.
 
-Con los parámetros por defecto, X cubre de −3 000 a +3 000 m e Y de −3 990 a +1 250 m. Las cotas nominales urbanas son 8 m en Barcelona, 16 m en Manhattan y 23 m en Madrid. El relieve y las rasantes se interpolan entre zonas. Las vías y edificios del tramo heredado conservan sus identificadores y posiciones en planta.
+Con los parámetros por defecto, X cubre de −3 000 a +3 000 m e Y de −3 990 a +1 250 m. Las cotas nominales urbanas son 8 m en Barcelona, 16 m en Manhattan y 23 m en Madrid. El relieve y las rasantes se interpolan entre zonas. La supermanzana del Camp Nou reúne cuatro manzanas y sustituye sus tramos interiores. Los estadios conservan sus IDs y referencian las calles perimetrales en `roadIds`.
 
 | Región | Distribución |
 | --- | --- |
 | `CITY_BARCELONA` | Cuadrícula achaflanada con patios, plazas, parques, Avinguda Diagonal y campus del Camp Nou. |
-| `CITY_MANHATTAN` | Cuadrícula rectangular de avenidas y calles, edificios de distinta altura, dos concentraciones de torres y parque central con lago. |
+| `CITY_MANHATTAN` | Cuadrícula rectangular de avenidas y calles, edificios de distinta altura, dos concentraciones de torres parque central con lago y tres manzanas de la Ciudad Universitaria UNA Puno. |
 | `CITY_MADRID` | Anillos irregulares, avenidas radiales, tres glorietas, Parque del Retiro y Santiago Bernabéu. |
 | `INTERURBAN_ZONE` | Lago Altoandino, dos montañas, río, túnel de doble tubo, puente y tres corredores. Cada corredor tiene dos calzadas de 7 m, mediana de 5,2 m y arcenes exteriores de 2 m. |
 
@@ -31,13 +31,15 @@ Con los parámetros por defecto, X cubre de −3 000 a +3 000 m e Y de −3 990 
 
 La geometría lineal de cada arista se ordena desde `start` hasta `end`. `direction=both` admite los dos recorridos. Los tramos `INT-E-*` apuntan hacia Manhattan y `INT-W-*` hacia Barcelona. `connections` enumera los tramos incidentes en ambos extremos. Para recorrer el grafo, aplica el sentido de cada arista. Los cruces y accesos se resuelven con IDs de nodo. La longitud se mide en 3D sobre la polilínea. Los carriles de la carretera se pueden derivar con desplazamientos laterales de ±1,75 m desde el eje de su propia calzada. Los accesos tienen dos ejes dirigidos que se reúnen en los portales urbanos.
 
-`world_metadata.json` relaciona los tres corredores con sus nodos extremos y tramos por sentido. `structureId` enlaza las aristas del puente y el túnel con sus fichas. Desde las tres ciudades se llega al lago y a la cumbre mediante el grafo. La geometría del túnel refina y abre la malla de terreno en los portales. El lago tiene dos embarcaderos, cinco lanchas estáticas y un conjunto de islas de totora como interpretación ficticia de Los Uros.
+`world_metadata.json` relaciona los tres corredores con sus nodos extremos y tramos por sentido. `structureId` enlaza las aristas del puente y el túnel con sus fichas. Desde las tres ciudades se llega al lago y a la cumbre mediante el grafo. La geometría del túnel refina y abre la malla de terreno en los portales. El lago tiene dos embarcaderos, cinco lanchas estáticas, una isla rocosa con puente desde Madrid–Manhattan y siete plataformas de totora como interpretación ficticia de Los Uros.
+
+Las fichas de equipamientos registran la manzana, las vías perimetrales y los accesos peatonales. Cada elemento de `structures` identifica un pabellón o cancha con su huella, función y altura. El campus relaciona sus tres fichas mediante `relatedIds`. El ramal `GEO-V-CUMBRE` parte del corredor Barcelona–Madrid y el acceso `GEO-V-DESVIO-ISLA` comparte un nodo con el corredor Manhattan–Madrid. En cada enlace se abre la mediana y un tramo bidireccional comunica las dos calzadas con el ramal.
 
 ### Circulación animada
 
 `scripts/traffic.py` suaviza los giros, deriva el carril derecho según el sentido y reduce la velocidad en curvas. Cada circuito guarda `roadUses` dirigidos y pares `points[i]` y `times[i]`. Un punto contiene X, Y, Z y rumbo en radianes alrededor de Z. Para un vehículo, suma `phase` al tiempo del reloj y toma el módulo de `duration`. Los tiempos de los circuitos dividen el ciclo común de 360 s.
 
-Las fases se reservan con una separación basada en las dimensiones del vehículo y la velocidad máxima entre muestras. Blender guarda acciones cíclicas editables. En web, `web/src/traffic.ts` conserva un reloj compartido entre vistas. El mapa dibuja los vehículos en un lienzo superpuesto y WebGL instancia las mallas del catálogo. Los modelos de flota se exportan en el origen de su sistema local con el frente hacia +X.
+Las fases se reservan con una separación basada en las dimensiones del vehículo y la velocidad máxima entre muestras. Blender guarda acciones cíclicas editables. En web, `web/src/traffic.ts` conserva un reloj compartido entre vistas. El mapa dibuja los vehículos en un lienzo superpuesto y WebGL instancia las mallas del catálogo. En cada cuadro se agrupan por modelo los vehículos que entran en el campo de la cámara y se actualizan sus transformaciones en la GPU. Los modelos de flota se exportan en el origen de su sistema local con el frente hacia +X.
 
 ## Escena, exportación y visor
 

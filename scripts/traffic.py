@@ -267,32 +267,63 @@ def layout_routes(world):
                 ["car", "motorcycle", "pickup", "ambulance", "car"] if i == 1 else ["pickup", "car", "car", "motorcycle"])
     add("RT-MAD-CENTRO", "Glorieta de la Villa", MAD, [(ident, False) for ident in world.madrid_circle], ["car", "motorcycle", "pickup", "car", "ambulance"])
     add("RT-MAD-RONDAS", "Rondas de Madrid", MAD, index.polygon_loop(MAD, world.madrid_short_loop, False), ["car", "motorcycle", "pickup", "car", "car"])
+    for region, label, xs, nx, ny, districts in [
+        (BAR, "Barcelona", (-world.outer,-world.edge), 16,16, [(1,12,3,15),(8,9,10,11),(11,1,13,3),(11,12,14,15)]),
+        (MAN, "Manhattan", (world.edge,world.outer), 8,18, [(1,13,2,16),(5,2,7,4),(2,8,3,10),(6,8,7,10)])]:
+        for i,(l,b,r,t) in enumerate(districts,3):
+            corners = [(round(xs[0]+(xs[1]-xs[0])*x/nx,3),round(-world.ymax+2*world.ymax*y/ny,3),world.levels[region]+.34)
+                       for x,y in [(l,b),(r,b),(r,t),(l,t)]]
+            add(f"RT-{CODES[region]}-U{i}", f"Circuito urbano de {label} {i}", region,index.polygon_loop(region,corners,True),
+                ["car","pickup","bus","car","motorcycle","car","ambulance","car"])
+    for i,district in enumerate(world.madrid_districts,1):
+        add(f"RT-MAD-BARRIO{i}",f"Circuito de distrito {i}", MAD,index.polygon_loop(MAD,district,False),
+            ["car","pickup","motorcycle","car","ambulance","car","car"])
     return routes
 
 
 def reserve_fleet(routes, models, seed):
     rng = random.Random(seed + 2209)
+    try:
+        import numpy as np
+    except ImportError:
+        np = None
     fleet = []
     frames = round(PERIOD / STEP)
     accepted = []
     min_margin = float("inf")
-    for route in routes:
-        lineup = route.pop("models")
+    # A first pass retains the identities of the original fleet. Infill uses spare phases.
+    schedules = [(r,r.pop("models"),False) for r in routes]
+    schedules += [(r, (["car","pickup","motorcycle","car"] * (5 if r["region"]==RURAL else 2)), True)
+                  for r,_,_ in schedules if r["id"] != "RT-MAD-CENTRO"]
+    for route, lineup, infill in schedules:
+        if np is not None:
+            positions = np.array(route["points"])[:,:2]
+            times = np.array(route["times"])
+            clock = np.arange(frames)*STEP
         for i, kind in enumerate(lineup):
             model = models[kind]
             radius = math.hypot(model["length"], model["width"]) / 2
-            baseline = i * route["duration"] / len(lineup)
+            baseline = (i + (.5 if infill else 0)) * route["duration"] / len(lineup)
             phase_choices = [baseline, *(rng.random() * route["duration"] for _ in range(112))]
             for phase in phase_choices:
                 phase = round(phase % route["duration"], 4)
-                samples = [pose(route, step * STEP + phase)[:2] for step in range(frames)]
-                bounds_a = bounds(samples)
+                if np is not None:
+                    t = (clock+phase) % route["duration"]
+                    samples = np.column_stack([np.interp(t,times,positions[:,k]) for k in range(2)])
+                    bounds_a = (*samples.min(axis=0),*samples.max(axis=0))
+                else:
+                    samples = [pose(route, step * STEP + phase)[:2] for step in range(frames)]
+                    bounds_a = bounds(samples)
                 margin = float("inf")
                 for earlier, earlier_radius, max_speed, bounds_b in accepted:
                     safe = radius + earlier_radius + .35 + STEP / 2 * (route["maxSpeedMps"] + max_speed)
                     if bounds_a[0] > bounds_b[2] + safe or bounds_b[0] > bounds_a[2] + safe or bounds_a[1] > bounds_b[3] + safe or bounds_b[1] > bounds_a[3] + safe:
                         continue
-                    closest = min((x - a) ** 2 + (y - b) ** 2 for (x, y), (a, b) in zip(samples, earlier))
+                    if np is not None:
+                        delta = samples-earlier
+                        closest = np.einsum("ij,ij->i",delta,delta).min()
+                    else:
+                        closest = min((x - a) ** 2 + (y - b) ** 2 for (x, y), (a, b) in zip(samples, earlier))
                     if closest <= safe ** 2:
                         break
                     margin = min(margin, math.sqrt(closest) - safe)
@@ -303,6 +334,8 @@ def reserve_fleet(routes, models, seed):
                                   "color": model["colors"][(i + len(fleet) // 2) % len(model["colors"])]})
                     break
             else:
+                if infill:
+                    continue
                 raise ValueError(f"Unable to reserve vehicle {i + 1} of {route['id']}")
     return fleet, min_margin
 

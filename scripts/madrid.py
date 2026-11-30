@@ -60,6 +60,8 @@ def lay_city(world):
     inner = circle((0, cy), 47, radians)
     world.madrid_circle = []
     world.madrid_short_loop = [rings[1][8], rings[1][9], rings[2][9], rings[2][8]]
+    world.madrid_districts = [[rings[a][b], rings[a][d], rings[c][d], rings[c][b]]
+                              for a,b,c,d in [(3,1,4,2),(4,8,5,9),(5,11,6,12),(3,4,4,5)]]
     for i in range(n):
         k = (i + 1) % n
         theta0, theta1 = radians[i], radians[k] if k else math.tau
@@ -206,7 +208,10 @@ def southern_highways(world, grids):
             shoulder = offset(chain[12:-12], -4.5)
             world.decor.append({"id": f"INT-{code}-SHOULDER-{label}", "layer": "shoulders", "polygon": deck(shoulder, 2)})
             directions[label] = identifiers
-        world.decor.append({"id": f"INT-{code}-MEDIAN", "layer": "median", "polygon": deck(core, 5.2)})
+        station = (84 if region == BAR else 48) - 12
+        # Open the median at the scenic-road junction while preserving both carriageways.
+        for suffix,section in [("", core[:station]),("-SUR",core[station+2:])]:
+            world.decor.append({"id": f"INT-{code}-MEDIAN{suffix}", "layer":"median","polygon":deck(section,5.2)})
         portal_disk = [p[:2] for p in circle(d, 19, [math.tau * i / 32 for i in range(32)])]
         portal_apron = [(*p, .337) for p in clip(portal_disk, lambda x, y: (x-d[0]) * tangent_out[0] + (y-d[1]) * tangent_out[1] + 4.5)]
         world.decor.append({"id": f"INT-{code}-ROTARY-APRON", "layer": "connections", "polygon": portal_apron, "shape": "polygon"})

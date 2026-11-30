@@ -5,7 +5,7 @@ import struct
 import xml.etree.ElementTree as ET
 
 from generate_world import parse_args
-from world_data import BAR, MAD, MAN, RURAL, Territory
+from world_data import BAR, MAD, MAN, RURAL, Territory, distance_segment, inside
 
 
 def glb(path):
@@ -46,10 +46,37 @@ def main():
     lake = areas["GEO-LAGO"]["polygon"]
     assert all(all(enclosed(p, lake) for p in boat["polygon"]) for boat in geography if boat["kind"] == "boat")
     assert all(enclosed(areas[k]["geometry"][-1], lake) for k in ("GEO-RIO", "GEO-MUELLE-1", "GEO-MUELLE-2"))
+    for pier in (item for item in geography if item["kind"]=="pier"):
+        assert all(enclosed(end,lake) for finger in pier["fingers"] for end in finger), pier["id"]
     river = areas["GEO-RIO"]["geometry"]
     assert all(a[2] >= b[2] for a, b in zip(river, river[1:])), "El río debe descender hacia el lago"
     edge_ids = {r["id"] for r in network["edges"]}
     assert all(set(p.get("roadIds", ())) <= edge_ids for p in geography)
+    edges = {e["id"]: e for e in network["edges"]}
+    blocks = {b["id"]: b for b in world.blocks}
+    for site in (p for p in geography if "blockId" in p):
+        parcel = blocks[site["blockId"]]
+        assert parcel["region"] == site["region"]
+        assert all(inside(p, parcel["polygon"], tolerance=.3) for p in site["polygon"]), site["id"]
+        assert not any(b["blockId"] == site["blockId"] for b in world.buildings + world.parks), site["id"]
+        for path, road in zip(site["paths"],site["roadIds"],strict=True):
+            r=edges[road]
+            curb=min(distance_segment(path[-1],a,b) for a,b in zip(r["geometry"],r["geometry"][1:]))
+            assert curb <= r["width"]/2+1, (site["id"],road,curb)
+        if site["kind"]=="stadium":
+            assert len(set(site["roadIds"]))>=3, site["id"]
+    island=areas["GEO-ISLA-SOL"]
+    assert all(enclosed(p,lake) for p in island["polygon"])
+    assert enclosed(edges["GEO-V-PLAZA-ISLA"]["geometry"][-1],island["polygon"])
+    assert not enclosed(edges["GEO-V-PUENTE-ISLA"]["geometry"][0],lake)
+    chain=[edges[i] for i in ("INT-MM-S02","GEO-V-DESVIO-ISLA","GEO-V-ISLA","GEO-V-PUENTE-ISLA","GEO-V-PLAZA-ISLA")]
+    assert all(a["end"]==b["start"] for a,b in zip(chain,chain[1:]))
+    assert edges["GEO-V-CUMBRE"]["start"] == edges["INT-BM-S03"]["end"]
+    for code,incoming,opposite in [("BM","INT-BM-S03","INT-BM-N03"),("MM","INT-MM-S02","INT-MM-N04")]:
+        link=edges[f"GEO-V-ENLACE-{code}"]
+        assert link["direction"]=="both" and [link["start"],link["end"]]==[edges[incoming]["end"],edges[opposite]["end"]]
+    assert min(distance_segment(areas["GEO-MIRADOR"]["center"],a,b) for r in world.roads if r.get("corridor")=="BM"
+               for a,b in zip(r["geometry"],r["geometry"][1:])) > 300
     terrain = data("landscape")
     assert len(terrain["terrain"]) == len(world.render_terrain)
     assert len(terrain["trees"]) == len(world.trees)

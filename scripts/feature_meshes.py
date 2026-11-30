@@ -2,8 +2,10 @@
 
 import math
 
-from geography import oval
-from world_data import bounds, deck, offset, rect
+from geography import WATER_Z, oval
+import site_details as details
+from madrid import across
+from world_data import bounds, deck, offset, rect, shrink
 
 PALETTE = {"Lake Water": ("#477f91", .32), "River Water": ("#628d99", .45), "Lake Edge": ("#537f8c", .57),
            "Timber": ("#966c4e", .85), "Reed Gold": ("#ba964c", .83), "Reed Dark": ("#906f3a", .9),
@@ -38,6 +40,15 @@ def stadium(mesh, feature):
     for i in range(6):
         lo=x-px+i*px/3
         mesh.surface(rect(lo,y-py+.2,lo+px*.16,y+py-.2),"Pitch Light",z+.56)
+    for mark in [rect(x-px,y-py,x+px,y-py+.32),rect(x-px,y+py-.32,x+px,y+py),
+                 rect(x-px,y-py,x-px+.32,y+py),rect(x+px-.32,y-py,x+px,y+py),rect(x-.16,y-py,x+.16,y+py)]:
+        mesh.surface(mark,"Trim",z+.59)
+    ring(mesh,ring_at(x,y,7.5,7.5,z+.59,28),ring_at(x,y,7.15,7.15,z+.59,28),"Trim")
+    for side in (-1,1):
+        goalx=x+side*px
+        for gy in (y-3.65,y+3.65):
+            mesh.volume(rect(goalx-.16,gy-.16,goalx+.16,gy+.16),z+.55,z+3,"Trim","Trim")
+        mesh.volume(rect(goalx-.16,y-3.81,goalx+.16,y+3.81),z+2.75,z+3,"Trim","Trim")
     inner = ring_at(x,y,inner_x,inner_y,z+.70,shape=.55)
     bottom = ring_at(x,y,rx*.91,ry*.93,z+.45,shape=shape)
     ring(mesh, bottom, inner, "Stadium Deck")
@@ -79,7 +90,11 @@ def stadium(mesh, feature):
             xx=x-rx*.64+j*rx*.166
             yy=y+sign*(ry+5)
             mesh.surface(rect(xx,yy-2.2,xx+9,yy+2.2),"Infrastructure Stone",z+.475)
-    mesh.surface(deck(feature["geometry"],11),"Infrastructure Stone",strip=True)
+    angle=feature["heading"]
+    mesh.vertices=[(x+(a-x)*math.cos(angle)-(b-y)*math.sin(angle),y+(a-x)*math.sin(angle)+(b-y)*math.cos(angle),c)
+                   for a,b,c in mesh.vertices]
+    for path in feature["paths"]:
+        mesh.surface(deck(path,7),"Infrastructure Stone",strip=True)
 
 
 def arch(mesh, track):
@@ -121,7 +136,7 @@ def bridge(mesh, line):
 
 
 def add_landmarks(project, Buffer):
-    for name,(color,roughness) in PALETTE.items():
+    for name,(color,roughness) in (PALETTE | details.COLORS).items():
         project.mat(name,color,roughness=roughness)
     for poi in project.world.pois:
         kind,poly,z=poi["kind"],poi["polygon"],poi["elevation"]
@@ -131,7 +146,11 @@ def add_landmarks(project, Buffer):
         if kind == 'stadium':
             stadium(mesh,poi)
         elif kind == 'lake':
-            mesh.surface(poly,"Lake Water",z)
+            details.lake(mesh,poi)
+        elif kind == 'island':
+            details.rocky_island(mesh,poi)
+        elif "structures" in poi:
+            details.civic(mesh,poi)
         elif kind == 'river':
             mesh.surface(deck(poi["geometry"],poi["width"]),"River Water",strip=True)
         elif kind == 'bridge':
@@ -149,25 +168,15 @@ def add_landmarks(project, Buffer):
                 mesh.surface(deck(walk,2.5),"Infrastructure Edge",strip=True)
                 for a,b,c in walk[::3]:
                     mesh.volume(rect(a-.5,b-.5,a+.5,b+.5),z+.37,c,"Infrastructure Stone","Infrastructure Stone")
+            for px,py in [(-40,-24),(-52,-12),(-38,21),(28,27),(34,-29),(8,-37)]:
+                details.tree(mesh,x+px,y+py,z+.43,7.5)
+            details.hip_roof(mesh,rect(x+36,y-6,x+49,y+4),z+4.65,2.2,"Timber")
+            for a,b in rect(x+37,y-5,x+48,y+3):
+                mesh.volume(rect(a-.3,b-.3,a+.3,b+.3),z+.42,z+4.65,"Timber","Timber")
         elif kind == 'pier':
-            line=poi["geometry"]
-            mesh.surface(deck(line,9),"Timber",strip=True)
-            for j in range(10):
-                t=(j+1)/11
-                x,y,h=[a+(b-a)*t for a,b in zip(line[0],line[-1])]
-                mesh.volume(oval(x,y,.65,.65,8),4,h+.72,"Timber","Reed Dark")
-            a,b,c=line[-1]
-            mesh.volume(oval(a,b,7,5.4,16),c-.65,c+.035,"Timber","Timber")
+            details.pier(mesh,poi)
         elif kind == 'islands':
-            for i,(x,y,rx,ry) in enumerate(poi["islands"]):
-                mesh.volume(oval(x,y,rx,ry,28),z-.65,z+.42,"Reed Dark","Reed Gold")
-                for j in range(2+i%2):
-                    cx=x-rx*.44+j*rx*.38
-                    cy=y+(-1)**j*ry*.15
-                    h=z+2.9+(j%2)*.5
-                    mesh.volume(oval(cx,cy,2.4,2.0,12),z+.40,h,"Reed Gold","Reed Gold")
-                    ring(mesh,ring_at(cx,cy,2.7,2.24,h,12),ring_at(cx,cy,.43,.37,h+1.7,12),"Reed Dark")
-                mesh.surface(deck([(x-rx*.78,y,z+.45),(x+rx*.81,y,z+.45)],1.9),"Timber",strip=True)
+            details.reed_village(mesh,poi)
         elif kind == 'boat':
             x,y=poi["center"]
             length,width=poi["dimensions"]

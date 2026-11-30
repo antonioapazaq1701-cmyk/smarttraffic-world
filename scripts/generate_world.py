@@ -451,10 +451,14 @@ class BlenderWorld:
         for key, name, dx, dy, eye, width in [
             ("lake","14_lago_y_montanas",-320,-1270,1460,2130), ("islands","15_islas_y_lanchas",120,-174,162,195),
             ("camp","16_camp_nou",155,-245,189,330), ("bernabeu","17_bernabeu",166,-232,211,329),
+            ("university","21_ciudad_universitaria",-130,-187,326,465), ("island","22_isla_y_puente",235,-455,315,695),
             ("lookout","18_parque_mirador",-236,-300,260,500), ("bridge","19_puente_del_rio",164,216,194,465),
         ]:
             x,y,z=locations[key]
             cameras.append(camera(name,(x+dx,y+dy,z+eye),(x,y,z),width))
+        pier = next(p for p in w.pois if p["id"] == "GEO-MUELLE-1")
+        x,y,z = pier["geometry"][-1]
+        cameras.append(camera("23_embarcadero_norte",(x-80,y-102,z+81),(x+19,y+20,z+1),158))
         tunnel = next(p for p in w.pois if p["kind"] == "tunnel")
         track = tunnel["tracks"][0]
         a, b = track[0], track[7]

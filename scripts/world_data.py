@@ -600,7 +600,7 @@ class Territory:
             a,b,c,d = bounds(site["polygon"])
             return {"id": key, "name": site["name"], "target": [*(center or site.get("center", [(a+c)/2, (b+d)/2])), site["elevation"]], "span": span}
 
-        return {"name": "SmartTraffic", "version": 3, "seed": self.args.seed, "units": "m", "unitScale": 1,
+        return {"name": "SmartTraffic", "version": 4, "seed": self.args.seed, "units": "m", "unitScale": 1,
                 "bounds": [-self.half, self.south, self.half, self.args.width / 2], "outline": self.outline,
                 "cityElevations": self.levels,
                 "dimensions": {"length": self.args.length, "width": wide, "northernWidth": self.args.width, "urbanGap": self.args.gap},
@@ -619,8 +619,9 @@ class Territory:
                     {"id": "glorieta", "name": "Glorieta de la Villa", "target": [0, self.madrid_y, 0.6 + self.levels[MAD]], "span": 205},
                     {"id": "diagonal", "name": "Avinguda Diagonal", "target": [0.5 * (a + b), diag(0.5 * (a + b)), 8+self.levels[BAR]], "span": 765},
                     {"id": "panorama", "name": "Panorámica vial", "target": [*pov[:2], pov[2]+elevation_offset(self,*pov[:2])], "span": 420},
-                    focus("GEO-LAGO", "lake", 1770), focus("GEO-UROS", "islands", 230), focus("GEO-PUENTE", "bridge", 495),
+                    focus("GEO-LAGO", "lake", 1770), focus("GEO-UROS", "islands", 285), focus("GEO-PUENTE", "bridge", 495),
                     focus("GEO-MIRADOR", "lookout", 480), focus("GEO-TUNEL", "tunnel", 840),
+                    focus("MHT-UNA", "university", 520, landmarks["MHT-UNA-BIB"]["center"]), focus("GEO-ISLA-SOL", "island", 465),
                     focus("BCN-EST-CAMP", "camp", 375), focus("MAD-EST-BER", "bernabeu", 375),
                 ], "validation": self.validation}
 
@@ -667,6 +668,8 @@ class Territory:
             out.append(f'<circle cx="{x}" cy="{-y}" r="{scale * 3.25:.2f}"/>')
         out.extend(['</g>', '<g id="roads">'])
         for feature in self.pois:
+            if feature["kind"] == "island":
+                polygon(feature["polygon"], "#899b68", feature["id"])
             if feature["kind"] in ("lake", "river"):
                 polygon(feature["polygon"], "#75a2b4" if feature["kind"] == "lake" else "#6695ab", feature["id"])
         for d in self.decor:
@@ -675,10 +678,17 @@ class Territory:
             polygon(r["polygon"], "#565f62" if r["region"] == RURAL else "#a0a4a0", r["id"])
         out.extend(['</g>', '<g id="landmarks">'])
         colors = {"stadium":"#899ba3", "mountain":"none", "tunnel":"none", "bridge":"#a4a397", "lookout":"#9fab74",
-                  "pier":"#98714e", "islands":"#b79758", "boat":"#f4e5b8"}
+                  "pier":"#98714e", "islands":"#b79758", "boat":"#f4e5b8", "island":"#899b68", "hospital":"#a6c5bb", "school":"#c6a37c",
+                  "university":"#bd9a7a", "library":"#adb1a0", "sports":"#a1b780"}
         for feature in self.pois:
-            if feature["kind"] in colors:
-                polygon(feature["polygon"], colors[feature["kind"]], feature["id"])
+            if feature["kind"] in colors and feature["kind"] != "island":
+                polygon(feature["polygon"], "none" if feature["kind"] in ("islands","bridge") else colors[feature["kind"]], feature["id"])
+                if feature["kind"] == "islands":
+                    from geography import oval
+                    for x,y,rx,ry in feature["islands"]:
+                        polygon(oval(x,y,rx,ry),"#b79758")
+                for wing in feature.get("structures", []):
+                    polygon(wing["polygon"], "#71916e" if wing["role"]=="court" else "#8b8276", wing["id"])
         out.extend(['</g>', '</svg>'])
         target.parent.mkdir(exist_ok=True, parents=True)
         target.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")

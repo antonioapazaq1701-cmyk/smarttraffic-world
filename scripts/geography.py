@@ -1,6 +1,7 @@
 """Geographic additions in the same local coordinates as the street network."""
 
 import math
+import random
 from collections import defaultdict
 
 from madrid import across
@@ -72,7 +73,14 @@ def build_geography(world):
     lake = rounded(list(reversed(spline([(x * 575, lake_y + y * 470) for x, y in [*outline, outline[0]]], 3)[:-1])))
     world.lake_y = lake_y
     lake_bounds = bounds(lake)
-    ox, oy = -735.0, -850.0 - north_shift * .45
+    junctions = {r["id"]: r for r in world.roads if r.get("corridor")}
+    western_exit = junctions["INT-BM-S03"]["geometry"][-1]
+    eastern_exit = junctions["INT-MM-S02"]["geometry"][-1]
+    for code,outward,opposite in [("BM","INT-BM-S03","INT-BM-N03"),("MM","INT-MM-S02","INT-MM-N04")]:
+        first, last = junctions[outward],junctions[opposite]
+        world.road(RURAL,[first["geometry"][-1],last["geometry"][-1]],13,2,"connector","Enlace con el ramal del mirador" if code=="BM" else "Enlace con el ramal de la isla",
+                   start=first["end"],end=last["end"],ident=f"GEO-V-ENLACE-{code}")
+    ox, oy = western_exit[0] - 610, western_exit[1] - 222
     tunnel_a, tunnel_b = world.edge * .28, world.edge * .79
     tx = (tunnel_a + tunnel_b) / 2
     ty = world.axis(tx)[1] + 43
@@ -94,8 +102,25 @@ def build_geography(world):
     east = p(743, bridge_y, 13.34)
     west = p(510, bridge_y, 13.34)
     landing = p(331, lake_y + 466, -.8)
-    world.road(RURAL, spline([junction, p(608, lake_y - 462), p(743, lake_y - 220), p(785, lake_y + 120, 6.0), p(824, bridge_y - 38, 11.9), p(800, bridge_y - .2, 13.1), east]),
-               15, 2, "avenue", "Camino oriental del lago", ident="GEO-V-ORIENTE")
+    fork = p(743, lake_y - 220)
+    east_line = spline([junction, p(608, lake_y - 462), fork, p(785, lake_y + 120, 6.0), p(824, bridge_y - 38, 11.9), p(800, bridge_y - .2, 13.1), east])
+    world.road(RURAL, east_line[:15], 15, 2, "avenue", "Camino oriental del lago", ident="GEO-V-ORIENTE")
+    world.road(RURAL, east_line[14:], 15, 2, "avenue", "Paseo de los embarcaderos", ident="GEO-V-RIBERA")
+    world.road(RURAL, graded([eastern_exit,p(eastern_exit[0]-115,eastern_exit[1]+33),p(1040,lake_y-160),fork],
+                             lambda t: .34), 14, 2, "street", "Desvío a la Isla del Sol", ident="GEO-V-DESVIO-ISLA")
+    def at_height(x,y,z):
+        return p(x,y,z-elevation_offset(world,x,y))
+    # An independent rocky island rises from the lake bed. The bridge meets its level summit terrace.
+    island_x, island_y = 56, lake_y+116
+    island_top = WATER_Z+9
+    bridge_end = at_height(island_x+50,island_y,island_top+.32)
+    bridge_start = at_height(586,island_y,island_top+.32)
+    approach = spline([fork,p(668,lake_y-140),p(630,lake_y+22),bridge_start])
+    world.road(RURAL,approach,14,2,"street","Camino de la Isla del Sol",ident="GEO-V-ISLA")
+    span = [at_height(586+(bridge_end[0]-586)*i/28,island_y,island_top+.32) for i in range(29)]
+    world.road(RURAL,span,14,2,"street","Puente de la Isla del Sol",ident="GEO-V-PUENTE-ISLA")
+    world.roads[-1]["structureId"] = "GEO-PUENTE-ISLA"
+    world.road(RURAL,[bridge_end,at_height(island_x,island_y,island_top+.32)],14,2,"street","Acceso a la plaza de la isla",ident="GEO-V-PLAZA-ISLA")
     world.road(RURAL, [east, west], 16, 2, "avenue", "Puente del río de la Sierra", ident=road_id)
     world.roads[-1]["structureId"] = "GEO-PUENTE"
     world.road(RURAL, graded([west, p(467, bridge_y), p(411, bridge_y - 6), p(371, lake_y + 506), landing], lambda t: west[2]+(landing[2]-west[2])*t),
@@ -103,26 +128,11 @@ def build_geography(world):
     south_landing = p(254, lake_y - 494)
     world.road(RURAL, [junction, south_landing], 13, 2, "street", "Acceso al embarcadero sur", ident="GEO-V-MUELLE-S")
     summit = p(ox + 42, oy + 30, 117)
-    summit_path = [junction, p(-310, lake_y - 584), p(-613, lake_y - 465), p(-801, lake_y - 190), p(-923, oy - 82, 15),
-                   p(-917, oy + 128, 39), p(-868, oy + 224, 61), p(-725, oy + 230, 81), p(-612, oy + 161, 97), p(-604, oy + 89, 108), summit]
-    world.road(RURAL, graded(summit_path, lambda t: .34+(summit[2]-.34)*ease((t-.38)/.62)), 14, 2, "avenue", "Carretera al mirador", ident="GEO-V-CUMBRE")
-
-    margin = world.args.width / 2 - world.ymax
-    for city, code, name, x, y, rx, ry, style, ax, ay in [
-        (BAR, "BCN-EST-CAMP", "Camp Nou", -world.outer + (world.outer-world.edge)*.27, world.ymax + margin*(.59 if margin < 100 else .56), 100, min(65,margin*(.23 if margin < 100 else .3)), "camp", -world.outer + (world.outer-world.edge)*.25, world.ymax),
-        (MAD, "MAD-EST-BER", "Santiago Bernabéu", 155, world.madrid_y - 1091, 102, 63, "bernabeu", 44, world.madrid_y - 960),
-    ]:
-        node = nearest_node(world, city, ax, ay)
-        target_y = y - (ry + 22) if city == BAR else y + (ry + 22)
-        point = p(x, target_y)
-        r_id = code + "-ACCESO"
-        world.road(city, [node["coordinates"], point], 13, 2, "street", "Acceso al " + name, start=node["id"], ident=r_id)
-        if city == BAR and target_y <= world.ymax:
-            raise ValueError('El campus de Barcelona requiere más margen hacia el norte')
-        sign = -1 if city == BAR else 1
-        add_poi(world, code, "stadium", name, oval(x, y, rx + 12, ry + 12, shape=.73 if style == "bernabeu" else 1), LEVELS[city] + .55, city,
-                center=[x, y], dimensions=[rx, ry], style=style, roadIds=[r_id],
-                geometry=[(x,target_y,LEVELS[city]+.35),(x,y+sign*(ry+10),LEVELS[city]+1.02)])
+    summit_path = [western_exit, p(ox+470,oy+166),p(ox+308,oy+86),p(ox+245,oy-78),p(ox+128,oy-193),
+                   p(ox-118,oy-204),p(ox-219,oy-106),p(ox-217,oy+55),p(ox-130,oy+147),p(ox+45,oy+144),p(ox+102,oy+83),summit]
+    world.road(RURAL, graded(summit_path, lambda t: .34+(summit[2]-.34)*ease(t)), 14, 2, "avenue", "Carretera al mirador", ident="GEO-V-CUMBRE")
+    from civic import civic_sites
+    civic_sites(world)
 
     # Only the original eastern pair enters the twin bore. The road graph remains open in both directions.
     tunnel_axis = [world.axis(tunnel_a + (tunnel_b - tunnel_a) * i / 68) for i in range(69)]
@@ -152,33 +162,75 @@ def build_geography(world):
     for feature in world.decor:
         feature["polygon"] = rounded([lifted(p) for p in feature["polygon"]])
     world.madrid_short_loop = [rounded([lifted(p)])[0] for p in world.madrid_short_loop]
+    world.madrid_districts = [[rounded([lifted(p)])[0] for p in district] for district in world.madrid_districts]
     tunnel_tracks = [rounded([lifted(p) for p in track]) for track in tunnel_tracks]
     road_index = {e["id"]: e for e in world.roads}
 
-    add_poi(world, "GEO-LAGO", "lake", "Lago Altoandino", lake, WATER_Z, roadIds=["GEO-V-MUELLE", "GEO-V-MUELLE-S"])
+    # Follow the local shore normal through both basins, including the narrow inlet.
+    ccw = 1 if area(lake)>0 else -1
+    contours = []
+    for width in (0,5,15):
+        points=[]
+        for i,(x,y) in enumerate(lake):
+            before,after=lake[i-1],lake[(i+1)%len(lake)]
+            dx,dy=after[0]-before[0],after[1]-before[1]
+            length=math.hypot(dx,dy)
+            w=width*(1+.25*math.sin(i*.27))*ccw
+            points.append((x-w*dy/length,y+w*dx/length))
+        contours.append(rounded(points)+[rounded(points)[0]])
+    shore_bands = [a+b[::-1] for a,b in zip(contours,contours[1:])]
+    rng=random.Random(world.args.seed+77)
+    ripples=[]
+    for _ in range(260):
+        x,y=rng.uniform(lake_bounds[0],lake_bounds[2]),rng.uniform(lake_bounds[1],lake_bounds[3])
+        w=rng.uniform(3.5,12)
+        if all(enclosed((x+k*w,y),lake) for k in (-1,0,1)):
+            ripples.append([round(x,2),round(y,2),round(w,2)])
+    add_poi(world, "GEO-LAGO", "lake", "Lago Altoandino", lake, WATER_Z, roadIds=["GEO-V-MUELLE","GEO-V-MUELLE-S","GEO-V-PUENTE-ISLA"],
+            shoreBands=shore_bands,ripples=ripples,reedBeds=[p for i,p in enumerate(contours[1][:-1]) if i%3==0 and enclosed(p,lake)])
+    island = []
+    for i in range(64):
+        angle = i*math.tau/64
+        rough = 1+.075*math.sin(angle*3+.8)+.05*math.cos(angle*5)
+        island.append((island_x+114*rough*math.cos(angle),island_y+79*rough*math.sin(angle)))
+    add_poi(world,"GEO-ISLA-SOL","island","Isla del Sol",island,island_top,center=[island_x,island_y],
+            roadIds=["GEO-V-PLAZA-ISLA","GEO-V-PUENTE-ISLA"],relatedIds=["GEO-LAGO","GEO-PUENTE-ISLA"])
+    island_bridge = road_index["GEO-V-PUENTE-ISLA"]
+    add_poi(world,"GEO-PUENTE-ISLA","bridge",island_bridge["name"],[p[:2] for p in island_bridge["polygon"]],
+            island_top+.32,geometry=island_bridge["geometry"],roadIds=[island_bridge["id"],"GEO-V-ISLA","GEO-V-DESVIO-ISLA"])
     add_poi(world, "GEO-RIO", "river", "Río de la Sierra", [p[:2] for p in deck(river, river_width)], WATER_Z,
             geometry=rounded(river), width=river_width, areaNote="Nacimiento en la Sierra del Túnel")
     add_poi(world, "GEO-PUENTE", "bridge", "Puente del río de la Sierra", [p[:2] for p in road_index[road_id]["polygon"]],
             max(p[2] for p in road_index[road_id]["geometry"]), geometry=road_index[road_id]["geometry"], roadIds=[road_id])
     add_poi(world, "GEO-TUNEL", "tunnel", "Túnel de la Sierra", [p[:2] for p in deck([lifted(p) for p in tunnel_axis], 34)],
             max(p[2] for p in tunnel_tracks[0]), tracks=tunnel_tracks, roadIds=tunnel_roads)
-    add_poi(world, "GEO-MON-O", "mountain", "Cerro del Mirador", oval(ox, oy, 279, 238), 131, center=[ox, oy], roadIds=["GEO-V-CUMBRE"])
+    add_poi(world, "GEO-MON-O", "mountain", "Cerro del Mirador", oval(ox, oy, 310, 265), round(max(p[2] for p in road_index["GEO-V-CUMBRE"]["geometry"])), center=[ox, oy], roadIds=["GEO-V-CUMBRE"])
     add_poi(world, "GEO-MON-E", "mountain", "Sierra del Túnel", oval(tx, ty, (tunnel_b-tunnel_a)*.51, 226), 178, center=[tx, ty], roadIds=tunnel_roads)
     sent = road_index["GEO-V-CUMBRE"]["geometry"][-1]
-    lookout_xy = (sent[0] + 17, sent[1] - 29)
-    add_poi(world, "GEO-MIRADOR", "lookout", "Parque Mirador del Cerro", oval(*lookout_xy, 75, 59, shape=.72), sent[2] - .03, center=list(lookout_xy), roadIds=["GEO-V-CUMBRE"])
-    world.lookout = (*lookout_xy, sent[2] - .03)
+    lookout_xy = (sent[0] - 13, sent[1] - 55)
+    add_poi(world, "GEO-MIRADOR", "lookout", "Parque Mirador del Cerro", oval(*lookout_xy, 75, 59, shape=.72), sent[2] - .52, center=list(lookout_xy), roadIds=["GEO-V-CUMBRE"])
+    world.lookout = (*lookout_xy, sent[2] - .52)
 
-    dock_pairs = [((331, lake_y + 466), (231, lake_y + 336), "GEO-V-MUELLE"), ((254, lake_y - 494), (225, lake_y - 383), "GEO-V-MUELLE-S")]
+    dock_pairs = [((331, lake_y + 466), (165, lake_y + 241), "GEO-V-MUELLE"), ((254, lake_y - 494), (197, lake_y - 316), "GEO-V-MUELLE-S")]
     for i, (start, stop, road) in enumerate(dock_pairs, 1):
         line = [(*start, road_index[road]["geometry"][-1][2]), (*stop, WATER_Z + 1.08)]
+        dx,dy=stop[0]-start[0],stop[1]-start[1]
+        length=math.hypot(dx,dy)
+        fingers=[]
+        for j,t in enumerate((.73,.83,.93)):
+            a,b,h=across(*line,t)
+            for side in (-1,1):
+                w=side*(13+j*1.8)/length
+                fingers.append([(a,b,h+.04),(a-dy*w,b+dx*w,h+.04)])
         add_poi(world, f"GEO-MUELLE-{i}", "pier", f"Embarcadero {'norte' if i == 1 else 'sur'}", [p[:2] for p in deck(line, 9)], WATER_Z + 1.08,
-                geometry=rounded(line), roadIds=[road])
+                geometry=rounded(line),fingers=fingers, roadIds=[road])
     island_center = (-165, lake_y + 74)
-    islands = [[island_center[0] + a, island_center[1] + b, rx, ry] for a,b,rx,ry in [(-29,-18,16,13),(9,-25,20,15),(35,7,15,12),(-15,23,18,16),(19,36,14,11)]]
-    add_poi(world, "GEO-UROS", "islands", "Islas flotantes de totora", oval(*island_center, 67, 51), WATER_Z + .48,
-            center=list(island_center), islands=islands, relatedIds=["GEO-LAGO", "GEO-MUELLE-1", "GEO-MUELLE-2"])
-    boat_places = [(218, lake_y + 321, .49), (182, lake_y + 304, -.38), (211, lake_y - 362, 1.3), (-121, lake_y + 40, -.2), (-220, lake_y + 100, .9)]
+    islands = [[island_center[0] + a, island_center[1] + b, rx, ry] for a,b,rx,ry in [(-47,-28,21,16),(7,-38,22,16),(55,9,19,14),(-23,28,23,19),(24,47,18,14),(-75,9,14,12),(-64,48,14,11)]]
+    add_poi(world, "GEO-UROS", "islands", "Islas flotantes de totora", oval(*island_center, 105, 76), WATER_Z + .48,
+            center=list(island_center), islands=islands,
+            walkways=[[(islands[i][0],islands[i][1],WATER_Z+1.01),(islands[j][0],islands[j][1],WATER_Z+1.01)]
+                      for i,j in [(0,1),(0,5),(5,6),(6,3),(3,4),(4,2)]], relatedIds=["GEO-LAGO", "GEO-MUELLE-1", "GEO-MUELLE-2"])
+    boat_places = [(199, lake_y + 265, .96), (160, lake_y + 280, .9), (190, lake_y - 341, 1.88), (-112, lake_y + 32, -.2), (-264, lake_y + 109, .9)]
     for i, (x,y,heading) in enumerate(boat_places,1):
         length, width = (8.5, 3.1) if i % 2 else (6.3, 2.3)
         poly = [(x + a*math.cos(heading)-b*math.sin(heading), y+a*math.sin(heading)+b*math.cos(heading)) for a,b in rect(-length/2,-width/2,length/2,width/2)]
@@ -197,7 +249,7 @@ def shape_terrain(world, lake, lake_bounds, river, ox, oy, tunnel_a, tunnel_b, r
         for a,b in zip(r["geometry"], r["geometry"][1:]):
             for i in range(math.floor((min(a[0],b[0])-128)/100), math.floor((max(a[0],b[0])+128)/100)+1):
                 for j in range(math.floor((min(a[1],b[1])-128)/100), math.floor((max(a[1],b[1])+128)/100)+1):
-                    bins[i,j].append((a,b,r["id"] == "GEO-V-PUENTE"))
+                    bins[i,j].append((a,b,r.get("structureId") in ("GEO-PUENTE","GEO-PUENTE-ISLA") or r["id"]=="GEO-V-PLAZA-ISLA"))
     river_pairs = list(zip(river,river[1:]))
     piers = [p["geometry"] for p in world.pois if p["kind"] == "pier"]
     edges = list(zip(lake,lake[1:]+lake[:1]))
@@ -217,7 +269,7 @@ def shape_terrain(world, lake, lake_bounds, river, ox, oy, tunnel_a, tunnel_b, r
         base = z + elevation_offset(world,x,y)
         if abs(y) <= world.ymax+67 and abs(x) >= world.edge-52:
             return round(base,3)
-        mount_o = 132 * math.exp(-((x-ox)/230)**2-((y-oy)/203)**2) * ease((x+world.edge-20)/128)
+        mount_o = 132 * math.exp(-((x-ox)/230)**2-((y-oy)/203)**2)
         t = (x-tunnel_a-55)/(tunnel_b-tunnel_a-110)
         mount_e = 157 * math.sin(math.pi*t)**1.65 * math.exp(-((y-world.axis(x)[1]-43)/195)**2) if 0 < t < 1 else 0
         # Shoulder falloffs retain separate peaks, a gently rising access road and a cut around the river.

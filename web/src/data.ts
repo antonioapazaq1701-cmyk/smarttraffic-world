@@ -8,7 +8,7 @@ export type Region = 'CITY_BARCELONA' | 'CITY_MANHATTAN' | 'CITY_MADRID' | 'INTE
 export type Layer = 'terrain' | 'roads' | 'sidewalks' | 'buildings' | 'parks' | 'vegetation' | 'vehicles' | 'landmarks';
 export type Layers = Record<Layer, boolean>;
 export type LocationId = 'world' | 'barcelona' | 'manhattan' | 'madrid' | 'highway' | 'central-park' | 'retiro' | 'glorieta' | 'diagonal' | 'panorama'
-  | 'lake' | 'islands' | 'bridge' | 'lookout' | 'tunnel' | 'camp' | 'bernabeu';
+  | 'lake' | 'islands' | 'bridge' | 'lookout' | 'tunnel' | 'camp' | 'bernabeu' | 'island' | 'university';
 export type Location = { id: LocationId; name: string; target: XYZ; span: number; verticalSpan?: number };
 export type Feature = { id: string; region: Region; polygon: Point[] };
 export type Building = Feature & { blockId: string; floors: number; height: number; base: number; style: string; color: string; area: number; kind: 'building' };
@@ -16,8 +16,10 @@ export type Road = Feature & { name: string; start: string; end: string; geometr
   type: 'street' | 'avenue' | 'highway' | 'connector' | 'roundabout'; direction: 'both' | 'eastbound' | 'westbound' | 'northbound' | 'southbound' | 'counterclockwise';
   destination?: Region; structureId?: string; connections: string[]; kind: 'road' };
 export type Park = Feature & { name: string; blockId: string; type: 'plaza' | 'park' | 'central' | 'retreat'; paths: { geometry: XYZ[]; width: number }[]; water: Point[]; area: number; elevation: number; kind: 'park' };
-type LandmarkType = 'lake' | 'river' | 'stadium' | 'mountain' | 'lookout' | 'tunnel' | 'bridge' | 'boat' | 'pier' | 'islands';
+type LandmarkType = 'lake' | 'river' | 'stadium' | 'mountain' | 'lookout' | 'tunnel' | 'bridge' | 'boat' | 'pier' | 'islands' | 'island' | 'hospital' | 'school' | 'university' | 'library' | 'sports';
 export type Landmark = Feature & { kind: 'landmark'; featureType: LandmarkType; name: string; elevation: number; area: number;
+  paths?: XYZ[][]; fingers?: XYZ[][]; walkways?: XYZ[][]; shoreBands?: XY[][]; heading?: number; blockId?: string;
+  structures?: { id: string; role: string; polygon: XY[]; height: number }[];
   center?: XY; dimensions?: XY; style?: string; geometry?: XYZ[]; islands?: [number, number, number, number][]; roadIds?: string[] };
 export type Selection = Building | Road | Park | Landmark;
 export type Node = { id: string; region: Region; coordinates: XYZ; type: string };
@@ -43,11 +45,12 @@ export type World = {
 export const regionNames: Record<Region, string> = { CITY_BARCELONA: 'Barcelona', CITY_MANHATTAN: 'Manhattan', CITY_MADRID: 'Madrid', INTERURBAN_ZONE: 'Corredor interurbano' };
 export const roadTypes = { street: 'Calle', avenue: 'Avenida', highway: 'Carretera', connector: 'Acceso urbano', roundabout: 'Glorieta' };
 export const number = new Intl.NumberFormat('es-PE', { maximumFractionDigits: 1 });
-export const asset = (path: string) => `${import.meta.env.BASE_URL}${path}?v=3`;
+export const asset = (path: string) => `${import.meta.env.BASE_URL}${path}?v=4`;
 export const layersDefault: Layers = { terrain: true, roads: true, sidewalks: true, buildings: true, parks: true, vegetation: true, vehicles: true, landmarks: true };
 export const featureLayer = { building: 'buildings', road: 'roads', park: 'parks', landmark: 'landmarks' } as const;
 export const landmarkTypes: Record<LandmarkType, string> = { lake: 'Lago', river: 'Río', stadium: 'Estadio', mountain: 'Montaña', lookout: 'Parque mirador',
-  tunnel: 'Túnel de doble tubo', bridge: 'Puente', boat: 'Lancha', pier: 'Embarcadero', islands: 'Islas flotantes' };
+  tunnel: 'Túnel de doble tubo', bridge: 'Puente', boat: 'Lancha', pier: 'Embarcadero', islands: 'Islas flotantes', island: 'Isla natural', hospital: 'Hospital', school: 'Colegio',
+  university: 'Campus universitario', library: 'Biblioteca y laboratorios', sports: 'Recinto deportivo' };
 
 export function polygonBounds(points: Point[]): Bounds {
   const xs = points.map(p => p[0]);
@@ -78,6 +81,11 @@ export function hit(world: World, x: number, y: number, layers: Layers, toleranc
   for (const item of candidates) {
     if (!layers[featureLayer[item.kind]] || (kind && item.kind !== kind)) continue;
     if (pointInPolygon(x, y, item.polygon)) return item;
+    if (item.kind === 'landmark' && item.featureType === 'pier') {
+      if (item.fingers?.some(([a,b]) => segmentDistance(x,y,a,b) <= 1.7)) return item;
+      const head = item.geometry?.at(-1);
+      if (head && ((x-head[0])/10)**2 + ((y-head[1])/8)**2 <= 1) return item;
+    }
     const d = Math.min(...item.polygon.map((p, i) => segmentDistance(x, y, p, item.polygon[(i + 1) % item.polygon.length])));
     if (d < tolerance && (!nearest || d < nearest.distance)) nearest = { feature: item, distance: d };
   }
