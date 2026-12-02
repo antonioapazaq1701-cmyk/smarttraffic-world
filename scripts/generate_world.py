@@ -10,7 +10,6 @@ from collections import defaultdict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from world_data import BAR, MAD, MAN, RURAL, CODES, CITY_COLORS, TERRAIN_COLORS, Territory, area, bounds, deck, rect, shrink
-from vehicle_models import export_vehicles, make_vehicles, render_fleet
 from feature_meshes import add_landmarks
 
 
@@ -18,7 +17,7 @@ COLLECTIONS = ["Terrain", "Barcelona_Roads", "Barcelona_Sidewalks", "Barcelona_B
                "Manhattan_Roads", "Manhattan_Sidewalks", "Manhattan_Buildings", "Manhattan_Parks", "Manhattan_Vegetation",
                "Madrid_Roads", "Madrid_Sidewalks", "Madrid_Buildings", "Madrid_Parks", "Madrid_Vegetation",
                "Highway_Eastbound", "Highway_Westbound", "Highway_Median", "Highway_Shoulders", "Highway_Connections",
-               "Highway_Southbound", "Highway_Northbound", "Natural_Landscape", "Natural_Vegetation", "Scenic_Roads", "Landmarks", "Vehicles", "Lighting", "Cameras"]
+               "Highway_Southbound", "Highway_Northbound", "Natural_Landscape", "Natural_Vegetation", "Scenic_Roads", "Landmarks", "Lighting"]
 CITY_NAMES = {BAR: "Barcelona", MAN: "Manhattan", MAD: "Madrid"}
 
 
@@ -322,7 +321,6 @@ class BlenderWorld:
             self.building(b)
         self.vegetation()
         add_landmarks(self, MeshBuffer)
-        self.vehicle_meshes = make_vehicles(self, MeshBuffer)
 
     def building(self, b):
         polygon, reg = b["polygon"], b["region"]
@@ -385,9 +383,8 @@ class BlenderWorld:
             self.collections[prefix + "_Vegetation"].objects.link(obj)
             self.tree_objects.append((obj, region, math.floor(x / 425), math.floor(y / 425), variant))
 
-    def cameras_and_lighting(self):
-        from mathutils import Vector
-        bpy, scene, w = self.bpy, self.scene, self.world
+    def lighting(self):
+        bpy, scene = self.bpy, self.scene
         sky = bpy.data.worlds.new("Daylight")
         sky.use_nodes = True
         sky.node_tree.nodes["Background"].inputs[0].default_value = (*linear_color("#c8dcf1")[:3], 1)
@@ -408,64 +405,6 @@ class BlenderWorld:
         fill.rotation_euler = (math.radians(29), math.radians(32), math.radians(18))
         self.collections["Lighting"].objects.link(fill)
 
-        def camera(key, position, target, scale=None, lens=43):
-            data = bpy.data.cameras.new(key)
-            data.clip_start = 0.15 if scale is None else 1
-            data.clip_end = 30000
-            data.lens = lens
-            if scale:
-                data.type, data.ortho_scale = "ORTHO", scale
-            obj = bpy.data.objects.new(key, data)
-            obj.location = position
-            obj.rotation_euler = (Vector(target) - Vector(position)).to_track_quat('-Z', 'Y').to_euler()
-            self.collections["Cameras"].objects.link(obj)
-            return obj
-
-        length = w.args.length
-        mid = (w.outer + w.edge) / 2
-        locations = {x["id"]: x["target"] for x in w.metadata()["locations"]}
-        px, py, pz = locations["panorama"]
-        park = next(p for p in w.parks if p["type"] == "central")
-        x0, y0, x1, y1 = bounds(park["polygon"])
-        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-        diag, _, _, _ = w.diagonal
-        world_target = w.metadata()["locations"][0]["target"]
-        extended = w.metadata()["dimensions"]["width"]
-        span = max(length, extended)
-        mid_y = world_target[1]
-        rx, ry, _ = next(p["target"] for p in w.metadata()["locations"] if p["id"] == "retiro")
-        cameras = [
-            camera("01_aerea_territorio", (length * .07, mid_y - span * .50, span * .68), world_target, max(length * 1.12, extended * 1.51)),
-            camera("02_cenital_ortografica", (0, mid_y - 0.0001, span), world_target, max(length * 1.07, extended * 1.20)),
-            camera("03_isometrica_territorio", (.75 * span, mid_y - .75 * span, .75 * span), world_target, (length + extended) / math.sqrt(2) * 1.08),
-            camera("04_barcelona", (-mid + 410, -1470, 1120), (-mid, 80, 4), max(1700, w.ymax * 1.87)),
-            camera("05_manhattan", (mid - 740, -1690, 1110), (mid + 80, 130, 64), max(2140, w.ymax * 2.12)),
-            camera("06_aerea_carretera", (w.edge * .14, -w.edge * .96, w.edge * .53), (0, 30, 0), w.args.gap * 1.10),
-            camera("07_panorama_suelo", (px, py - 8, pz + 2.1), (px + 280, w.axis(px + 280)[1] - 7, pz + 7.6), lens=36),
-            camera("08_parque_central", (cx - 520, cy - 740, 640), (cx, cy, 17), max(x1 - x0, y1 - y0) * 1.34),
-            camera("09_avinguda_diagonal", (-mid - 470, diag(-mid) - 630, 486), (-mid, diag(-mid), 9), 790),
-            camera("10_madrid", (-410, w.madrid_y - 1450, 1430), (0, w.madrid_y + 30, 6), 2120),
-            camera("11_retiro", (rx - 340, ry - 435, 375), (rx, ry + 35, 7), 720),
-            camera("12_glorieta_madrid", (129, w.madrid_y - 161, 128), (0, w.madrid_y, w.levels[MAD]+2), 225),
-        ]
-        for key, name, dx, dy, eye, width in [
-            ("lake","14_lago_y_montanas",-320,-1270,1460,2130), ("islands","15_islas_y_lanchas",120,-174,162,195),
-            ("camp","16_camp_nou",155,-245,189,330), ("bernabeu","17_bernabeu",166,-232,211,329),
-            ("university","21_ciudad_universitaria",-130,-187,326,465), ("island","22_isla_y_puente",235,-455,315,695),
-            ("lookout","18_parque_mirador",-236,-300,260,500), ("bridge","19_puente_del_rio",164,216,194,465),
-        ]:
-            x,y,z=locations[key]
-            cameras.append(camera(name,(x+dx,y+dy,z+eye),(x,y,z),width))
-        pier = next(p for p in w.pois if p["id"] == "GEO-MUELLE-1")
-        x,y,z = pier["geometry"][-1]
-        cameras.append(camera("23_embarcadero_norte",(x-80,y-102,z+81),(x+19,y+20,z+1),158))
-        tunnel = next(p for p in w.pois if p["kind"] == "tunnel")
-        track = tunnel["tracks"][0]
-        a, b = track[0], track[7]
-        cameras.append(camera("20_portal_del_tunel", (a[0]-42,a[1]+15,a[2]+9),(b[0],b[1]+5,b[2]+3),lens=45))
-        scene.camera = cameras[0]
-        return cameras
-
     def save(self):
         bpy, scene = self.bpy, self.scene
         from mathutils import Quaternion
@@ -478,7 +417,7 @@ class BlenderWorld:
                 if area.type == "VIEW_3D":
                     space = area.spaces.active
                     space.clip_end = 35000
-                    space.region_3d.view_location = self.world.metadata()["locations"][0]["target"]
+                    space.region_3d.view_location = self.world.metadata()["frame"]["target"]
                     space.region_3d.view_distance = max(self.world.args.length, self.world.metadata()["dimensions"]["width"]) * 1.18
                     space.region_3d.view_rotation = Quaternion((0.91, 0.41, 0.026, 0.057)).normalized()
                     space.region_3d.view_perspective = 'ORTHO'
@@ -487,7 +426,7 @@ class BlenderWorld:
                     space.overlay.show_axis_x = False
                     space.overlay.show_axis_y = False
         bpy.context.preferences.filepaths.save_version = 0
-        target = self.root / "blender" / "smarttraffic.blend"
+        target = self.root / "blender" / "SmartTraffic_World.blend"
         target.parent.mkdir(exist_ok=True, parents=True)
         bpy.ops.wm.save_as_mainfile(filepath=str(target), compress=True)
 
@@ -505,31 +444,27 @@ class BlenderWorld:
             instances[region, tx, ty, variant].append((i, original))
         meshes = {}
         for (region, layer, tile, lod, weld), buffer in self.batches.items():
+            if lod == "overview":
+                continue
             geometry = "__surface" if weld else ""
             name = f"{region}__{layer}__{tile[0]}_{tile[1]}__{lod}{geometry}"
             anchor = (tile[0] * 425 + 212, tile[1] * 425 + 212, 0)
             meshes[region, layer, lod, name] = (buffer.create_mesh(bpy, name, self.materials, anchor, weld), anchor)
 
-        def export_one(name, include, overview=False):
+        def export_world():
             made = []
             for (region, layer, lod, ident), (mesh, anchor) in meshes.items():
-                if not include(region, layer) or lod == ("detailed" if overview else "overview"):
-                    continue
                 obj = bpy.data.objects.new(ident, mesh)
                 obj.location = anchor
                 obj["layer"], obj["region"] = layer, region
                 working.collection.objects.link(obj)
                 made.append(obj)
             for (region, tx, ty, variant), items in instances.items():
-                if not include(region, "vegetation"):
-                    continue
                 parent = bpy.data.objects.new(f"{region}__vegetation__{tx}_{ty}_V{variant}", None)
                 parent["layer"], parent["region"] = "vegetation", region
                 working.collection.objects.link(parent)
                 made.append(parent)
                 for i, original in items:
-                    if overview and i % 2:
-                        continue
                     tree = bpy.data.objects.new(original.name, original.data)
                     tree.parent = parent
                     tree.location, tree.scale, tree.rotation_euler = original.location, original.scale, original.rotation_euler
@@ -538,7 +473,7 @@ class BlenderWorld:
             bpy.context.view_layer.update()
             options = {"export_extras": True, "export_gpu_instances": True, "export_animations": False, "export_format": "GLB",
                        "use_active_scene": True, "export_meshopt_compression_enable": True, "export_loglevel": -1}
-            bpy.ops.export_scene.gltf(filepath=str(target / f"{name}.glb"), **options)
+            bpy.ops.export_scene.gltf(filepath=str(target / "world.glb"), **options)
             bpy.data.batch_remove(ids=made)
 
         precision = meshopt.EXP_FILTER_BITS
@@ -546,14 +481,7 @@ class BlenderWorld:
         # Across 425 m tiles it can collapse centimetre offsets between surfaces.
         meshopt.EXP_FILTER_BITS = 20
         try:
-            export_one("world", lambda reg, layer: True)
-            export_one("world_overview", lambda reg, layer: True, overview=True)
-            export_one("barcelona", lambda reg, layer: reg == BAR)
-            export_one("manhattan", lambda reg, layer: reg == MAN)
-            export_one("madrid", lambda reg, layer: reg == MAD)
-            export_one("highway", lambda reg, layer: reg == RURAL and layer == "roads")
-            export_one("landscape", lambda reg, layer: reg == RURAL and layer != "roads")
-            export_vehicles(self, working, target)
+            export_world()
         finally:
             meshopt.EXP_FILTER_BITS = precision
             bpy.context.window.scene = self.scene
@@ -561,34 +489,15 @@ class BlenderWorld:
 
 
 def render(bpy, args):
-    scene = bpy.context.scene
-    scene.render.engine = "CYCLES" if args.engine == "cycles" else "BLENDER_EEVEE"
-    if args.engine == "cycles":
-        scene.cycles.samples = 12
-        scene.cycles.use_denoising = True
-        scene.cycles.max_bounces = 4
-    else:
-        scene.eevee.taa_render_samples = 24
-    cameras = sorted((o for o in bpy.data.collections["Cameras"].objects if o.type == "CAMERA"), key=lambda o: o.name)
-    dest = args.output / "renders"
-    dest.mkdir(exist_ok=True, parents=True)
-    for camera in cameras:
-        scene.camera = camera
-        scene.render.resolution_x = args.render_size
-        scene.render.resolution_y = round(args.render_size * (0.92 if camera.name.startswith("02") else 0.62))
-        scene.render.resolution_percentage = 100
-        scene.render.image_settings.file_format = "PNG"
-        scene.render.filepath = str(dest / f"{camera.name}.png")
-        print(f"Rendering {camera.name}", flush=True)
-        bpy.ops.render.render(write_still=True)
-    render_fleet(bpy, dest, args.render_size)
+    from catalog_scene import preview
+    preview(bpy, args.output / "renders" / "world.png", args.render_size, args.engine)
 
 
 def main():
     args = parse_args()
     if args.renders_only:
         import bpy
-        bpy.ops.wm.open_mainfile(filepath=str(args.output / "blender" / "smarttraffic.blend"))
+        bpy.ops.wm.open_mainfile(filepath=str(args.output / "blender" / "SmartTraffic_World.blend"))
         render(bpy, args)
         return
     world = Territory(args)
@@ -601,7 +510,7 @@ def main():
     project = BlenderWorld(world, bpy)
     project.setup()
     project.model()
-    project.cameras_and_lighting()
+    project.lighting()
     project.save()
     project.export()
     if not args.skip_renders:

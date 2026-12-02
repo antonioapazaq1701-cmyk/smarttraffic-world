@@ -472,7 +472,6 @@ class Territory:
     def build(self):
         from geography import build_geography
         from madrid import lay_city, southern_highways, southern_terrain
-        from traffic import build_traffic
 
         grids = {region: self.city_roads(region) for region in (BAR, MAN)}
         self.highway()
@@ -497,7 +496,6 @@ class Territory:
             for poly in occupied[math.floor(tree[1] / 100), math.floor(tree[2] / 100)])]
         build_geography(self)
         self.validate()
-        self.traffic = build_traffic(self)
 
     def validate(self):
         nodes = {n["id"]: n for n in self.nodes.values()}
@@ -586,44 +584,25 @@ class Territory:
                            "maximumInterurbanGradePercent": round(max_grade * 100, 2)}
 
     def metadata(self):
-        from geography import elevation_offset
-        diag, _, a, b = self.diagonal
-        park = next(f for f in self.parks if f["type"] == "central")
-        x0, y0, x1, y1 = bounds(park["polygon"])
-        mid_bar, mid_man = -(self.outer + self.edge) / 2, (self.outer + self.edge) / 2
-        rx0, ry0, rx1, ry1 = bounds(next(f for f in self.parks if f["type"] == "retreat")["polygon"])
         wide = self.args.width / 2 - self.south
-        pov = self.axis(self.edge * .18)
-        landmarks = {poi["id"]: poi for poi in self.pois}
-        def focus(ident, key, span, center=None):
-            site = landmarks[ident]
-            a,b,c,d = bounds(site["polygon"])
-            return {"id": key, "name": site["name"], "target": [*(center or site.get("center", [(a+c)/2, (b+d)/2])), site["elevation"]], "span": span}
+        frame = {"target": [0, (self.south + self.args.width / 2) / 2, 0],
+                 "span": self.args.length * 1.025, "verticalSpan": wide * 1.04}
+        labels = []
+        for feature in [*self.parks, *self.pois]:
+            kind = feature.get("kind",feature.get("type"))
+            if kind not in {"central","retreat","lake","islands","island","stadium","university","lookout","bridge"}:
+                continue
+            a,b,c,d = bounds(feature["polygon"])
+            labels.append({"kind":kind,"name":feature["name"],"center":feature.get("center",[(a+c)/2,(b+d)/2])})
 
-        return {"name": "SmartTraffic", "version": 4, "seed": self.args.seed, "units": "m", "unitScale": 1,
+        return {"name": "SmartTraffic", "version": 5, "seed": self.args.seed, "units": "m", "unitScale": 1,
                 "bounds": [-self.half, self.south, self.half, self.args.width / 2], "outline": self.outline,
                 "cityElevations": self.levels,
                 "dimensions": {"length": self.args.length, "width": wide, "northernWidth": self.args.width, "urbanGap": self.args.gap},
                 "coordinates": {"type": "local-cartesian", "origin": [0, 0, 0], "x": "east", "y": "north", "z": "up", "gltf": "[x,z,-y]"},
                 "highway": {"laneWidth": 3.5, "lanesPerCarriageway": 2, "medianWidth": 5.2, "externalShoulderWidth": 2,
                             "portals": self.endpoints, "corridors": [{k: v for k, v in c.items() if k != "southernLoop"} for c in self.corridors]},
-                "traffic": {"vehicles": len(self.traffic["vehicles"]), "routes": len(self.traffic["routes"]), "cycleSeconds": self.traffic["cycleSeconds"]},
-                "locations": [
-                    {"id": "world", "name": "Territorio completo", "target": [0, (self.south + self.args.width / 2) / 2, 0], "span": self.args.length * 1.025, "verticalSpan": wide * 1.04},
-                    {"id": "barcelona", "name": "Barcelona", "target": [mid_bar, 80, self.levels[BAR]], "span": self.ymax * 2.5},
-                    {"id": "manhattan", "name": "Manhattan", "target": [mid_man, 0, 15 + self.levels[MAN]], "span": self.ymax * 2.35},
-                    {"id": "madrid", "name": "Madrid", "target": [0, self.madrid_y, 9 + self.levels[MAD]], "span": 2330},
-                    {"id": "highway", "name": "Red interurbana", "target": [0, self.madrid_y * .39, 0], "span": (self.outer + self.edge) * 1.13, "verticalSpan": -self.madrid_y * .93},
-                    {"id": "central-park", "name": "Parque Central", "target": [(x0 + x1) / 2, (y0 + y1) / 2, 1 + self.levels[MAN]], "span": (y1 - y0) * 1.4},
-                    {"id": "retiro", "name": "Parque del Retiro", "target": [(rx0 + rx1) / 2, (ry0 + ry1) / 2, 1 + self.levels[MAD]], "span": max(rx1 - rx0, ry1 - ry0) * 1.42},
-                    {"id": "glorieta", "name": "Glorieta de la Villa", "target": [0, self.madrid_y, 0.6 + self.levels[MAD]], "span": 205},
-                    {"id": "diagonal", "name": "Avinguda Diagonal", "target": [0.5 * (a + b), diag(0.5 * (a + b)), 8+self.levels[BAR]], "span": 765},
-                    {"id": "panorama", "name": "Panorámica vial", "target": [*pov[:2], pov[2]+elevation_offset(self,*pov[:2])], "span": 420},
-                    focus("GEO-LAGO", "lake", 1770), focus("GEO-UROS", "islands", 285), focus("GEO-PUENTE", "bridge", 495),
-                    focus("GEO-MIRADOR", "lookout", 480), focus("GEO-TUNEL", "tunnel", 840),
-                    focus("MHT-UNA", "university", 520, landmarks["MHT-UNA-BIB"]["center"]), focus("GEO-ISLA-SOL", "island", 465),
-                    focus("BCN-EST-CAMP", "camp", 375), focus("MAD-EST-BER", "bernabeu", 375),
-                ], "validation": self.validation}
+                "frame": frame, "labels": labels, "validation": self.validation}
 
     def write(self, root):
         data = root / "data"
@@ -632,7 +611,7 @@ class Territory:
         terrain = [[tone, *(vertices.setdefault(tuple(round(v, 3) for v in vertex), len(vertices)) for vertex in face)]
                    for tone, face in self.render_terrain]
         files = {"road_network": {"nodes": list(self.nodes.values()), "edges": self.roads}, "buildings": self.buildings,
-                 "parks": self.parks, "blocks": self.blocks, "regions": self.regions, "world_metadata": self.metadata(), "traffic": self.traffic, "points_of_interest": self.pois,
+                 "parks": self.parks, "blocks": self.blocks, "regions": self.regions, "world_metadata": self.metadata(), "points_of_interest": self.pois,
                  "landscape": {"terrainVertices": list(vertices), "terrain": terrain, "features": self.decor, "trees": self.trees, "palette": TERRAIN_COLORS}}
         for name, value in files.items():
             (data / f"{name}.json").write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n", encoding="utf-8", newline="\n")
@@ -678,7 +657,7 @@ class Territory:
             polygon(r["polygon"], "#565f62" if r["region"] == RURAL else "#a0a4a0", r["id"])
         out.extend(['</g>', '<g id="landmarks">'])
         colors = {"stadium":"#899ba3", "mountain":"none", "tunnel":"none", "bridge":"#a4a397", "lookout":"#9fab74",
-                  "pier":"#98714e", "islands":"#b79758", "boat":"#f4e5b8", "island":"#899b68", "hospital":"#a6c5bb", "school":"#c6a37c",
+                  "pier":"#98714e", "islands":"#b79758", "island":"#899b68", "hospital":"#a6c5bb", "school":"#c6a37c",
                   "university":"#bd9a7a", "library":"#adb1a0", "sports":"#a1b780"}
         for feature in self.pois:
             if feature["kind"] in colors and feature["kind"] != "island":

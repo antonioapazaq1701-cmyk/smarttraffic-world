@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
-const data = await readFile(new URL('../../assets/models/manhattan.glb', import.meta.url));
+const data = await readFile(new URL('../../assets/models/world.glb', import.meta.url));
 const jsonEnd = 20 + data.readUInt32LE(12);
 const gltf = JSON.parse(data.subarray(20, jsonEnd));
 const binary = data.subarray(jsonEnd + 8);

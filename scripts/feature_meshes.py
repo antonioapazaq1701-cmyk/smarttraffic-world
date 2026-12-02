@@ -140,7 +140,7 @@ def add_landmarks(project, Buffer):
         project.mat(name,color,roughness=roughness)
     for poi in project.world.pois:
         kind,poly,z=poi["kind"],poi["polygon"],poi["elevation"]
-        if kind == 'mountain':
+        if kind in ('mountain', 'boat'):
             continue
         mesh=Buffer()
         if kind == 'stadium':
@@ -177,17 +177,6 @@ def add_landmarks(project, Buffer):
             details.pier(mesh,poi)
         elif kind == 'islands':
             details.reed_village(mesh,poi)
-        elif kind == 'boat':
-            x,y=poi["center"]
-            length,width=poi["dimensions"]
-            t=poi["heading"]
-            def plan(scale):
-                hull=[(-.48,-.41),(.19,-.49),(.39,-.31),(.51,0),(.39,.31),(.19,.49),(-.48,.41)]
-                return [(x+scale*(a*length*math.cos(t)-b*width*math.sin(t)),y+scale*(a*length*math.sin(t)+b*width*math.cos(t))) for a,b in hull]
-            around=plan(1)
-            ring(mesh,[(a,b,z-.29) for a,b in plan(.74)],[(a,b,z+.73) for a,b in around],"Boat Red" if poi["id"].endswith(('2','4')) else "Boat Blue")
-            mesh.surface(around,"Boat Hull",z+.73)
-            mesh.volume(oval(x-.44,y,1.15,.68,12,.54),z+.73,z+1.51,"Boat Glass","Boat Hull")
         x0,y0,x1,y1=bounds(poly)
         project.add(poi["id"], "Landmarks", mesh, poi["region"], "landmarks", ((x0+x1)/2,(y0+y1)/2,0),
                     details={"landmark_name": poi["name"], "landmark_type": kind})

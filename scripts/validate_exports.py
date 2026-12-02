@@ -37,8 +37,6 @@ def main():
     assert network == json.loads(json.dumps({"nodes": list(world.nodes.values()), "edges": world.roads}))
     for name in ("regions", "blocks", "buildings", "parks"):
         assert data(name) == json.loads(json.dumps(getattr(world, name))), name
-    traffic = data("traffic")
-    assert traffic == json.loads(json.dumps(world.traffic))
     geography = data("points_of_interest")
     assert geography == json.loads(json.dumps(world.pois))
     from geography import enclosed
@@ -87,46 +85,45 @@ def main():
     svg = ET.parse(root / "assets" / "world_2d.svg")
     elements = {el.get("id"): el for el in svg.iter()}
     for feature in [*world.roads, *world.blocks, *world.buildings, *world.parks, *world.pois]:
+        if feature.get("kind") == "boat":
+            assert feature["id"] not in elements
+            continue
         expect = " ".join(f"{p[0]:.2f},{-p[1]:.2f}" for p in feature["polygon"])
         assert elements[feature["id"]].get("points") == expect, feature["id"]
 
     folder = root / "assets" / "models"
+    assert {p.stem for p in folder.glob("*.glb")} == {"world","vehicles","road_equipment"}
+    assert {p.stem for p in (root/"blender").glob("*.blend")} == {
+        "SmartTraffic_World","SmartTraffic_Vehicles","SmartTraffic_RoadEquipment"}
     full = glb(folder / "world.glb")
-    overview = glb(folder / "world_overview.glb")
-    full_batches = batches(full)
-    assert {n["extras"]["region"] for n in batches(overview).values()} == {BAR, MAD, MAN, RURAL}
-    assert "EXT_mesh_gpu_instancing" in overview["extensionsUsed"]
-    assert (folder / "world_overview.glb").stat().st_size < (folder / "world.glb").stat().st_size
-    regional_surfaces = set()
+    batches_by_name = batches(full)
+    assert {n["extras"]["region"] for n in batches_by_name.values()} == {BAR, MAD, MAN, RURAL}
+    assert "EXT_mesh_gpu_instancing" in full["extensionsUsed"]
     expected_tiles = {(int(sum(p[0] for p in face) / 3 // 425), int(sum(p[1] for p in face) / 3 // 425)) for _, face in world.render_terrain}
-    for model in (full_batches, batches(overview)):
-        terrain_tiles = {tuple(map(int, name.split('__')[2].split('_'))) for name in model if name.endswith('__surface')}
-        assert terrain_tiles == expected_tiles, 'A terrain tile is absent from the export'
-    for model, region in [("barcelona", BAR), ("manhattan", MAN), ("madrid", MAD), ("highway", RURAL), ("landscape", RURAL)]:
-        doc = glb(folder / f"{model}.glb")
-        for name, node in batches(doc).items():
-            layer = node["extras"]["layer"]
-            assert node["extras"]["region"] == region, name
-            assert model not in ("highway", "landscape") or (layer == "roads") == (model == "highway"), name
-            if layer == "vegetation":
-                continue
-            original = full_batches[name]
-            for key in ("matrix", "translation", "rotation", "scale"):
-                assert original.get(key) == node.get(key), (name, key)
-            regional_surfaces.add(name)
-    assert regional_surfaces == {name for name, batch in full_batches.items() if batch["extras"]["layer"] != "vegetation"}
-    catalog = glb(folder / "vehicles.glb")
-    expected_models = {model["id"] for model in traffic["models"]}
-    assert {node["extras"]["model_id"] for node in catalog["nodes"]} == expected_models
-    for model in traffic["models"]:
-        individual = glb(folder / model["asset"])
-        assert len(individual["nodes"]) == 1 and individual["nodes"][0]["extras"]["model_id"] == model["id"]
-        assert "translation" not in individual["nodes"][0]
-    assert (root / "blender" / "smarttraffic.blend").stat().st_size > 1000
-    assert len(list((root / "renders").glob("*.png"))) >= 7
-    print(json.dumps({"nodes": len(world.nodes), "edges": len(world.roads), "buildings": len(world.buildings), "parks": len(world.parks),
-                      "trees": len(world.trees), "alignedGltfSurfaceBatches": len(regional_surfaces), **world.validation,
-                      "vehicles": len(traffic["vehicles"]), "vehicleModels": len(expected_models), "pointsOfInterest": len(geography), **traffic["validation"]}, indent=2))
+    terrain_tiles = {tuple(map(int, name.split("__")[2].split("_"))) for name in batches_by_name if name.endswith("__surface")}
+    assert terrain_tiles == expected_tiles
+    assert all(node["extras"]["layer"] != "vehicles" for node in batches_by_name.values())
+
+    def catalog(name):
+        doc = glb(folder / f"{name}.glb")
+        nodes = doc["nodes"]
+        ids = [node["extras"]["asset_id"] for node in nodes if "asset_id" in node.get("extras", {})]
+        assert len(ids) == len(set(ids))
+        return doc, ids
+
+    models, vehicle_ids = catalog("vehicles")
+    boats = {p["id"] for p in geography if p["kind"] == "boat"}
+    assert boats <= set(vehicle_ids)
+    assert sum("dimensions_m" in node.get("extras", {}) for node in models["nodes"]) == 22
+    equipment, equipment_ids = catalog("road_equipment")
+    lenses = [node for node in equipment["nodes"] if node.get("extras",{}).get("component") == "signal_light"]
+    assert len(lenses) == 24 and len(equipment_ids) == 39
+    assert all("emissiveFactor" in material for material in equipment["materials"] if "Lente" in material.get("name",""))
+    for doc in (full, models, equipment):
+        assert len(doc["scenes"]) == 1 and not doc.get("animations")
+    print(json.dumps({"nodes": len(world.nodes), "edges": len(world.roads), "buildings": len(world.buildings),
+                      "parks": len(world.parks), "terrainTiles": len(terrain_tiles), "vehicleModels": 22,
+                      "roadEquipment": len(equipment_ids), "signalLenses": len(lenses), **world.validation}, indent=2))
 
 
 if __name__ == "__main__":

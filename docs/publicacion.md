@@ -7,6 +7,6 @@ GitHub Pages aloja el visor estático y sus archivos GLB desde el mismo reposito
 1. Crea un repositorio público vacío y sube `main` con la carpeta del proyecto completa. Conserva `data/` y `assets/models/` en Git.
 2. En **Settings → Pages → Build and deployment → Source** selecciona **GitHub Actions**. En **Actions** habilita los flujos cuando GitHub lo solicite.
 3. Abre el flujo **Publicar visor SmartTraffic**, pulsa **Run workflow** y selecciona `main`. Los cambios posteriores en `main` lo ejecutan automáticamente.
-4. Una vez que el trabajo `deploy` aparezca en verde, abre el enlace del entorno `github-pages`. Comprueba que se abre el mapa inicial, que la app descarga `datasets/world_metadata.json` y que al cambiar a 3D descarga `models/world_overview.glb`.
+4. Una vez que el trabajo `deploy` aparezca en verde, abre el enlace del entorno `github-pages`. Comprueba que se abre el mapa inicial, que la app descarga `datasets/world_metadata.json` y que al cambiar a 3D descarga `models/world.glb`. Abre los catálogos y verifica que cargan `models/vehicles.glb` y `models/road_equipment.glb`.
 
 [Documentación de GitHub Pages y flujos de despliegue](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
