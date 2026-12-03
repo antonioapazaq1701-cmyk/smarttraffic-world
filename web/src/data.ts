@@ -34,7 +34,7 @@ export type World = {
 };
 
 export const number = new Intl.NumberFormat('es-PE', { maximumFractionDigits: 1 });
-export const asset = (path: string) => `${import.meta.env.BASE_URL}${path}?v=5`;
+export const asset = (path: string) => `${import.meta.env.BASE_URL}${path}?v=6`;
 export const layersDefault: Layers = { terrain: true, roads: true, sidewalks: true, buildings: true, parks: true, vegetation: true, landmarks: true };
 async function json<T>(name: string): Promise<T> {
   const response = await fetch(asset(`datasets/${name}.json`));

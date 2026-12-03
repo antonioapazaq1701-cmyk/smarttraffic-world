@@ -25,6 +25,7 @@ Con los parámetros por defecto, X cubre de −3 000 a +3 000 m e Y de −3 990 
 | `buildings.json` | Identificador, región y manzana, huella, cota base, pisos, altura nominal hasta la cubierta principal, superficie, tipo y color. Los remates de cubierta pueden superar la altura nominal. |
 | `parks.json` | Identificador, región, manzana, nombre, tipo, área, contorno, senderos con anchura y agua. |
 | `blocks.json` | Identificadores de manzana, región y contornos de las aceras de manzana. |
+| `pedestrians.json` | Recorridos cerrados, tiempos, orientación, fases, modelos y variaciones de 1.800 peatones. |
 | `landscape.json` | Vértices XYZ, triángulos `[tono, a, b, c]`, paleta, posiciones y variantes de árbol, senderos y superficies auxiliares de la carretera. |
 | `points_of_interest.json` | Huellas, cotas, geometrías de referencia y relaciones entre estadios, lago, río, montañas, puente, túnel, mirador, embarcaderos, islas y lanchas. |
 
@@ -40,7 +41,13 @@ Cada archivo Blender contiene una escena en metros. El mapa conserva objetos ide
 
 En cada catálogo, el objeto raíz lleva `asset_id` y `label`. Los modelos de vehículos también guardan `dimensions_m`, con el frente hacia +X y la cota de apoyo en Z = 0 del objeto raíz. Las ruedas giran sobre su eje local Y. Las hélices tienen un pivote en su eje y la caja del semirremolque tiene un pivote en el punto de enganche. Las lentes de cada semáforo llevan `component = signal_light` y un material de emisión propio, editable en Blender.
 
-El visor carga un solo GLB por apartado, dibuja bajo demanda al interactuar y libera los recursos al cambiar de modelo. El encuadre inicial abarca todo el contenido y los controles permiten orbitar, desplazar y acercar la cámara.
+El visor carga un solo GLB por apartado y libera los recursos al cambiar de modelo. El encuadre inicial abarca todo el contenido y los controles permiten orbitar, desplazar y acercar la cámara.
+
+## Caminata peatonal
+
+`scripts/pedestrians.py` deriva 463 recorridos de aceras, senderos y superficies públicas existentes. Los recorridos más largos enlazan manzanas mediante cruces urbanos y reservan separación entre personas. Se excluyen las calzadas, arcenes y enlaces interurbanos. En el puente de la Isla del Sol se usa la franja lateral de la plataforma. Los recorridos tienen giros suavizados y velocidades de paseo. Las figuras comparten mallas en Blender e instancias en WebGL. El mapa 2D redibuja solo la capa de peatones mientras caminan.
+
+`data/pedestrians.json` registra cada ruta con ID, puntos XYZ, rumbo y segundos desde el inicio del recorrido. Cada peatón tiene un ID, un desfase de inicio, una apariencia y una escala. Blender guarda una acción de recorrido por peatón y reutiliza las poses de marcha. El visor interpola el mismo recorrido con un reloj compartido entre 2D y 3D. La preferencia de movimiento reducido abre el mapa con la caminata pausada.
 
 ## Conexión con futuros sistemas
 

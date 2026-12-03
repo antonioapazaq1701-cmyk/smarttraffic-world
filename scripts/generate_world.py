@@ -1,6 +1,7 @@
 """Generate the SmartTraffic data, Blender scene, GLBs and reference renders."""
 
 import argparse
+import json
 import math
 from pathlib import Path
 import struct
@@ -11,6 +12,7 @@ from collections import defaultdict
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from world_data import BAR, MAD, MAN, RURAL, CODES, CITY_COLORS, TERRAIN_COLORS, Territory, area, bounds, deck, rect, shrink
 from feature_meshes import add_landmarks
+from pedestrians import generate as generate_pedestrians
 
 
 COLLECTIONS = ["Terrain", "Barcelona_Roads", "Barcelona_Sidewalks", "Barcelona_Buildings", "Barcelona_Parks", "Barcelona_Vegetation",
@@ -502,7 +504,11 @@ def main():
         return
     world = Territory(args)
     world.build()
+    crowd = generate_pedestrians(world)
     world.write(args.output)
+    (args.output / "data" / "pedestrians.json").write_text(
+        json.dumps(crowd,ensure_ascii=False,separators=(",",":"))+"\n",encoding="utf-8",newline="\n")
+    print(f"{crowd['count']} pedestrians on {len(crowd['routes'])} routes.",flush=True)
     print(f"Validated {len(world.roads)} road edges, {len(world.nodes)} nodes, {len(world.buildings)} buildings, {len(world.parks)} parks.", flush=True)
     if args.data_only:
         return
@@ -511,6 +517,8 @@ def main():
     project.setup()
     project.model()
     project.lighting()
+    from pedestrian_blender import add_pedestrians
+    add_pedestrians(project,crowd)
     project.save()
     project.export()
     if not args.skip_renders:

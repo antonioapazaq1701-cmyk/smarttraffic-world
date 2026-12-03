@@ -5,6 +5,7 @@ import struct
 import xml.etree.ElementTree as ET
 
 from generate_world import parse_args
+from validate_pedestrians import validate_crowd
 from world_data import BAR, MAD, MAN, RURAL, Territory, distance_segment, inside
 
 
@@ -121,9 +122,10 @@ def main():
     assert all("emissiveFactor" in material for material in equipment["materials"] if "Lente" in material.get("name",""))
     for doc in (full, models, equipment):
         assert len(doc["scenes"]) == 1 and not doc.get("animations")
+    walkers = validate_crowd(world,data("pedestrians"))
     print(json.dumps({"nodes": len(world.nodes), "edges": len(world.roads), "buildings": len(world.buildings),
                       "parks": len(world.parks), "terrainTiles": len(terrain_tiles), "vehicleModels": 22,
-                      "roadEquipment": len(equipment_ids), "signalLenses": len(lenses), **world.validation}, indent=2))
+                      "roadEquipment": len(equipment_ids), "signalLenses": len(lenses), **walkers, **world.validation}, indent=2))
 
 
 if __name__ == "__main__":

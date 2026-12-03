@@ -1,20 +1,48 @@
 """Check the editable scenes and component origins using Blender."""
 
+import json
+import math
 from pathlib import Path
+import sys
 
 import bpy
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"scripts"))
+from pedestrians import WALK_FPS, sample
+
+crowd = json.loads((ROOT/"data"/"pedestrians.json").read_text(encoding="utf-8"))
 for name in ("World", "Vehicles", "RoadEquipment"):
     bpy.ops.wm.open_mainfile(filepath=str(ROOT / "blender" / f"SmartTraffic_{name}.blend"))
     scene = bpy.context.scene
     objects = list(scene.objects)
     assert len(bpy.data.scenes) == 1 and scene.camera is None
     assert scene.unit_settings.system == "METRIC" and scene.unit_settings.scale_length == 1
-    assert all(obj.type != "CAMERA" and obj.animation_data is None for obj in objects), name
+    assert all(obj.type != "CAMERA" for obj in objects),name
+    if name != "World":
+        assert all(obj.animation_data is None for obj in objects),name
     if name == "World":
         assert all(obj.get("layer") != "vehicles" and obj.get("landmark_type") != "boat" for obj in objects)
         assert {"BCN-EST-CAMP","MAD-EST-BER","GEO-ISLA-SOL","MHT-UNA","INT-E-02"} <= {obj.name for obj in objects}
+        walkers = {obj for obj in objects if "route_id" in obj}
+        assert len(walkers)==crowd["count"]==scene["pedestrians"]
+        assert all(obj in walkers or obj.animation_data is None for obj in objects)
+        assert all(obj.animation_data.action and obj.data.shape_keys.animation_data.action for obj in walkers)
+        assert len({obj.data for obj in walkers}) < len(walkers)/4
+        right = scene.frame_end
+        assert scene.render.fps==WALK_FPS and right==crowd["loopSeconds"]*WALK_FPS
+        max_error = 0.
+        for seconds in (0.,.375,11.87,49.16,302.51,crowd["loopSeconds"]):
+            frame = 1+seconds*WALK_FPS
+            scene.frame_set(int(frame),subframe=frame-int(frame))
+            for route in crowd["routes"]:
+                for ident,phase,*_ in route["people"]:
+                    obj = bpy.data.objects[ident]
+                    target = sample(route,seconds+phase)
+                    max_error = max(max_error,math.dist(obj.location,target[:3]))
+                    assert abs(math.remainder(obj.rotation_euler.z-target[-1],math.tau))<.080,ident
+        assert max_error < .045,max_error
+        print(f"{len(walkers)} peatones, desviación máxima respecto al recorrido web: {max_error:.4f} m")
     elif name == "Vehicles":
         roots = [obj for obj in objects if "dimensions_m" in obj]
         wheels = [obj for obj in objects if " | Rueda " in obj.name]

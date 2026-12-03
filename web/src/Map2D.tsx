@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { fitScale, type World, type MapFrame, type Layers, type ViewAction, type Viewport, type Point, type XY } from './data';
+import type { PedestrianView } from './pedestrians';
 
 type Camera = { x: number; y: number; scale: number };
 type Props = { world: World; frame: MapFrame; layers: Layers; action?: ViewAction;
-  onViewport: (viewport: Viewport) => void };
+  onViewport: (viewport: Viewport) => void; pedestrians?: PedestrianView };
 
 function trace(ctx: CanvasRenderingContext2D, p: Point[], close = true) {
   if (!p.length) return;
@@ -245,8 +246,43 @@ function paint(ctx: CanvasRenderingContext2D, world: World, camera: Camera, widt
   }
 }
 
+function drawPedestrians(ctx: CanvasRenderingContext2D, camera: Camera, width: number, height: number, now: number, view?: PedestrianView) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,width,height);
+  if (!view || !camera.scale) return;
+  const { x,y,scale } = camera;
+  const close = scale > 1.65;
+  const radius = close ? Math.max(1.6,.27*scale) : scale > .45 ? 1.13 : .77;
+  ctx.globalAlpha = close ? 1 : .83;
+  view.crowd.each(view.clock.at(now),p => {
+    const px = width/2 + (p.x-x)*scale, py = height/2 - (p.y-y)*scale;
+    if (px < -9 || px > width+9 || py < -9 || py > height+9) return;
+    const [coat,,skin] = view.crowd.rig.appearances[p.appearance];
+    if (close) {
+      ctx.beginPath();
+      ctx.ellipse(px,py,radius*.75,radius*1.18,-p.heading,0,Math.PI*2);
+      ctx.fillStyle = coat;
+      ctx.fill();
+      ctx.strokeStyle = '#354036';
+      ctx.lineWidth = .65;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(px+Math.cos(p.heading)*radius*.26,py-Math.sin(p.heading)*radius*.26,radius*.54,0,Math.PI*2);
+      ctx.fillStyle = skin;
+      ctx.fill();
+    } else {
+      ctx.fillStyle = scale > .45 ? coat : '#526552';
+      ctx.fillRect(px-radius,py-radius,radius*2,radius*2);
+    }
+  });
+  ctx.globalAlpha = 1;
+}
+
 export default function Map2D(props: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const overlay = useRef<HTMLCanvasElement>(null);
+  const redrawPeople = useRef<() => void>(() => {});
   const camera = useRef<Camera>({ x: props.frame.target[0], y: props.frame.target[1], scale: 0 });
   const latest = useRef(props);
   latest.current = props;
@@ -261,7 +297,27 @@ export default function Map2D(props: Props) {
     const el = canvas.current!;
     const ctx = el.getContext('2d', { alpha: false })!;
     const terrain = makeTerrain(props.world);
-    let frame = 0;
+    const peopleCanvas = overlay.current!;
+    const peopleCtx = peopleCanvas.getContext('2d')!;
+    let frame = 0, peopleFrame = 0;
+    let lastPeopleFrame = -Infinity;
+    const paintPeople = (time: number, force = false) => {
+      const { pedestrians } = latest.current;
+      if (force || time-lastPeopleFrame >= 35) {
+        drawPedestrians(peopleCtx,camera.current,size.current.width,size.current.height,time,pedestrians);
+        lastPeopleFrame = time;
+      }
+      if (pedestrians?.playing && !peopleFrame) peopleFrame = requestAnimationFrame(tickPeople);
+    };
+    function tickPeople(time: number) {
+      peopleFrame = 0;
+      paintPeople(time);
+    }
+    redrawPeople.current = () => {
+      cancelAnimationFrame(peopleFrame);
+      peopleFrame = 0;
+      paintPeople(performance.now(),true);
+    };
     let lastUpdate = 0;
     const paintFrame = (time: number) => {
       frame = 0;
@@ -269,6 +325,7 @@ export default function Map2D(props: Props) {
       if (camera.current.scale <= 0) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       paint(ctx, latest.current.world, camera.current, width, height, terrain, latest.current.layers, dpr);
+      paintPeople(time,true);
       if (time - lastUpdate > 35 || !animation.current) {
         lastUpdate = time;
         latest.current.onViewport({ x: camera.current.x, y: camera.current.y, metresPerPixel: 1 / camera.current.scale, width, height, bearing: 0 });
@@ -282,6 +339,8 @@ export default function Map2D(props: Props) {
       size.current = { width, height };
       el.width = Math.round(width * dpr);
       el.height = Math.round(height * dpr);
+      peopleCanvas.width = el.width;
+      peopleCanvas.height = el.height;
       if (!camera.current.scale) camera.current.scale = fitScale(latest.current.frame, width, height);
       draw.current();
     });
@@ -310,7 +369,7 @@ export default function Map2D(props: Props) {
       zoom(Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.038 : 0.0016)), event.clientX - bounds.left, event.clientY - bounds.top);
     };
     el.addEventListener('wheel', wheel, { passive: false });
-    return () => { observer.disconnect(); el.removeEventListener('wheel', wheel); cancelAnimationFrame(frame); cancelAnimationFrame(animation.current); };
+    return () => { observer.disconnect(); el.removeEventListener('wheel', wheel); cancelAnimationFrame(frame); cancelAnimationFrame(peopleFrame); cancelAnimationFrame(animation.current); };
   }, [props.world]);
 
   function zoom(factor: number, px: number, py: number) {
@@ -330,6 +389,9 @@ export default function Map2D(props: Props) {
   }, [props.frame]);
 
   useEffect(() => { draw.current(); }, [props.layers]);
+  const crowd = props.pedestrians?.crowd;
+  const playing = props.pedestrians?.playing;
+  useEffect(() => { redrawPeople.current(); }, [crowd, playing]);
   useEffect(() => {
     const action = props.action;
     if (!action || camera.current.scale <= 0) return;
@@ -340,7 +402,7 @@ export default function Map2D(props: Props) {
     }
   }, [props.action]);
 
-  return <canvas ref={canvas} aria-label="Mapa catastral interactivo" tabIndex={0} onPointerDown={event => {
+  return <><canvas ref={canvas} aria-label="Mapa catastral interactivo" tabIndex={0} onPointerDown={event => {
     if (event.button !== 0) return;
     const el = event.currentTarget;
     el.setPointerCapture(event.pointerId);
@@ -380,5 +442,5 @@ export default function Map2D(props: Props) {
       event.preventDefault();
       zoom(event.key === '-' ? 0.74 : 1.35, width / 2, height / 2);
     }
-  }} />;
+  }} /><canvas ref={overlay} className="walkers-2d" aria-hidden="true" /></>;
 }

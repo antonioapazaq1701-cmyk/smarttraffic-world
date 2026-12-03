@@ -1,10 +1,12 @@
-import { Component, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { Box3, Material, Mesh, Object3D, PerspectiveCamera, Texture, Vector3, type BufferGeometry } from 'three';
+import { Box3, Material, Mesh, Object3D, PerspectiveCamera, Raycaster, Texture, Vector2, Vector3, type BufferGeometry } from 'three';
 import { asset, type ViewAction } from './data';
+import Pedestrians3D from './Pedestrians3D';
+import type { PedestrianView } from './pedestrians';
 
 function dispose(scene: Object3D) {
   const materials = new Set<Material>(), textures = new Set<Texture>(), geometries = new Set<BufferGeometry>();
@@ -24,10 +26,28 @@ function dispose(scene: Object3D) {
   for (const geometry of geometries) geometry.dispose();
 }
 
-function Model({ scene, action }: { scene: Object3D; action?: ViewAction }) {
+function Model({ scene, action, groundZoom }: { scene: Object3D; action?: ViewAction; groundZoom: boolean }) {
   const { camera, gl, size, invalidate } = useThree();
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
   const home = useRef<{ center: Vector3; offset: Vector3 } | null>(null);
+  const focusGround = useMemo(() => {
+    if (!groundZoom) return;
+    const terrain: Mesh[] = [];
+    scene.traverse(node => {
+      if (node.userData.layer !== 'terrain') return;
+      node.traverse(part => { if (part instanceof Mesh) terrain.push(part); });
+    });
+    const ray = new Raycaster();
+    const center = new Vector2();
+    return (target: Vector3) => {
+      // Use the visible ground along the center ray as the zoom pivot.
+      // The camera keeps its current position and orientation.
+      camera.updateMatrixWorld();
+      ray.setFromCamera(center,camera);
+      const ground = ray.intersectObjects(terrain,false)[0];
+      if (ground) target.copy(ground.point);
+    };
+  }, [camera,groundZoom,scene]);
 
   useLayoutEffect(() => {
     if (!(camera instanceof PerspectiveCamera) || !controls.current) return;
@@ -63,22 +83,32 @@ function Model({ scene, action }: { scene: Object3D; action?: ViewAction }) {
       orbit.target.copy(homeView.center);
       camera.position.copy(homeView.center).add(homeView.offset);
     } else if (action.type === 'zoom-in' || action.type === 'zoom-out') {
+      focusGround?.(orbit.target);
       const radius = camera.position.clone().sub(orbit.target).multiplyScalar(action.type === 'zoom-in' ? .73 : 1.37);
       if (radius.length() > .07) camera.position.copy(orbit.target).add(radius);
     }
     orbit.update();
     invalidate();
-  }, [action, camera, invalidate]);
+  }, [action, camera, focusGround, invalidate]);
 
   useEffect(() => {
     const canvas = gl.domElement, orbit = controls.current;
     canvas.tabIndex = 0;
     canvas.setAttribute('aria-label','Explorar escena 3D');
     orbit?.listenToKeyEvents(canvas);
-    const focus = () => canvas.focus({ preventScroll: true });
+    const rebaseZoom = () => { if (orbit) focusGround?.(orbit.target); };
+    const focus = (event: PointerEvent) => {
+      canvas.focus({ preventScroll: true });
+      if (event.pointerType === 'touch' && !event.isPrimary) rebaseZoom();
+    };
     canvas.addEventListener('pointerdown',focus);
-    return () => { orbit?.stopListenToKeyEvents(); canvas.removeEventListener('pointerdown',focus); };
-  }, [gl]);
+    if (focusGround) canvas.addEventListener('wheel',rebaseZoom,true);
+    return () => {
+      orbit?.stopListenToKeyEvents();
+      canvas.removeEventListener('pointerdown',focus);
+      canvas.removeEventListener('wheel',rebaseZoom,true);
+    };
+  }, [gl,focusGround]);
 
   return <>
     <primitive object={scene} dispose={null} />
@@ -92,7 +122,7 @@ class SceneBoundary extends Component<{ children: ReactNode; fallback: ReactNode
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 
-export default function Scene3D({ model, action }: { model: string; action?: ViewAction }) {
+export default function Scene3D({ model, action, pedestrians }: { model: string; action?: ViewAction; pedestrians?: PedestrianView }) {
   const [state, setState] = useState<{ scene?: Object3D; error?: boolean }>({});
   useEffect(() => {
     let active = true;
@@ -113,7 +143,8 @@ export default function Scene3D({ model, action }: { model: string; action?: Vie
         <color attach="background" args={['#dce6de']} />
         <hemisphereLight color="#f4f9ff" groundColor="#a1a185" intensity={2.1} />
         <directionalLight color="#fff3df" position={[-600,1400,750]} intensity={2.35} />
-        <Model scene={state.scene} action={action} />
+        <Model scene={state.scene} action={action} groundZoom={model === 'world'} />
+        {pedestrians && <Pedestrians3D {...pedestrians} />}
       </Canvas>}
     </SceneBoundary>
     {state.error ? failed : !state.scene && <div className="stage-message" role="status">Cargando modelo 3D…</div>}

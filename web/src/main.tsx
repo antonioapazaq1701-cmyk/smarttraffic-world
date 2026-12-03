@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CarFront, CircleHelp, Layers3, Map, Minus, Plus, RotateCcw, TrafficCone, X } from 'lucide-react';
+import { CarFront, CircleHelp, Footprints, Layers3, Map, Minus, Pause, Play, Plus, RotateCcw, TrafficCone, X } from 'lucide-react';
 import Map2D from './Map2D';
 import { layersDefault, loadWorld, number, type ViewAction, type Viewport, type World } from './data';
+import { loadCrowd, WalkingClock, type Crowd } from './pedestrians';
 import './style.css';
 
 const Scene3D = lazy(() => import('./Scene3D'));
@@ -32,6 +33,10 @@ function App() {
   const [section, setSection] = useState<Section>('world');
   const [mapMode, setMapMode] = useState<'2D' | '3D'>('2D');
   const [world, setWorld] = useState<World>();
+  const [crowd, setCrowd] = useState<Crowd>();
+  const [crowdError, setCrowdError] = useState(false);
+  const [clock] = useState(() => new WalkingClock(!matchMedia('(prefers-reduced-motion: reduce)').matches));
+  const [playing, setPlaying] = useState(clock.playing);
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [viewport, setViewport] = useState<Viewport>();
@@ -40,6 +45,32 @@ function App() {
   const help = useRef<HTMLDialogElement>(null);
   const showMap = section === 'world' && mapMode === '2D';
   const title = sections.find(item => item.id === section)!.label;
+  const pedestrians = section === 'world' && crowd ? { crowd, clock, playing } : undefined;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadCrowd(controller.signal).then(setCrowd).catch(() => {
+      if (!controller.signal.aborted) setCrowdError(true);
+    });
+    return () => controller.abort();
+  }, []);
+
+  const playPeople = (enabled: boolean) => {
+    clock.play(enabled);
+    setPlaying(enabled);
+  };
+
+  useEffect(() => {
+    const preference = matchMedia('(prefers-reduced-motion: reduce)');
+    const pause = () => {
+      if (preference.matches) {
+        clock.play(false);
+        setPlaying(false);
+      }
+    };
+    preference.addEventListener('change',pause);
+    return () => preference.removeEventListener('change',pause);
+  }, [clock]);
 
   useEffect(() => {
     let active = true;
@@ -73,12 +104,12 @@ function App() {
         </div>}
       </div>
       {showMap ? (
-        world ? <Map2D world={world} frame={world.metadata.frame} layers={layersDefault} action={action} onViewport={setViewport} />
+        world ? <Map2D world={world} frame={world.metadata.frame} layers={layersDefault} action={action} onViewport={setViewport} pedestrians={pedestrians} />
           : loadError ? <div className="stage-message" role="alert">No se pudo cargar el mapa.
             <button type="button" onClick={() => { setLoadError(false); setAttempt(attempt + 1); }}>Reintentar</button></div>
           : <div className="stage-message" role="status">Cargando el mapa…</div>
       ) : <Suspense fallback={<div className="stage-message" role="status">Cargando visor 3D…</div>}>
-        <Scene3D key={section} model={section} action={action} />
+        <Scene3D key={section} model={section} action={action} pedestrians={pedestrians} />
       </Suspense>}
       {(!showMap || world) && <div className="map-controls"><div className="zoom-stack" role="group" aria-label="Controles de navegación">
         {([
@@ -86,6 +117,14 @@ function App() {
         ] as const).map(([type, label, Icon]) => <IconButton key={type} label={label}
           onClick={() => setAction({ type, id: ++sequence.current })}><Icon size={19} /></IconButton>)}
       </div></div>}
+      {pedestrians && <button type="button" className="walk-controls" onClick={() => playPeople(!playing)}
+        aria-label={(playing ? 'Pausar' : 'Reanudar') + ' peatones'} aria-describedby="pedestrian-count" title={playing ? 'Pausar peatones' : 'Reanudar peatones'}>
+        {playing ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
+        <span id="pedestrian-count">{number.format(pedestrians.crowd.count)} peatones</span>
+      </button>}
+      {section === 'world' && crowdError && <div className="walk-controls" role="status">
+        <Footprints size={15} aria-hidden="true" /><span>Peatones no disponibles</span>
+      </div>}
       {showMap && <ScaleBar viewport={viewport} />}
     </main>
     <dialog className="help" ref={help} aria-labelledby="help-title">
@@ -93,6 +132,7 @@ function App() {
       <dl>
         <dt>Mapa 2D</dt><dd>Arrastra para desplazarte. Acerca con la rueda, el gesto de pellizcar o los botones. El lienzo admite las flechas y las teclas + y −.</dd>
         <dt>Escenas 3D</dt><dd>Arrastra para girar. Usa el botón derecho del ratón, dos dedos o las flechas para desplazar la cámara. Acerca con la rueda o con dos dedos.</dd>
+        <dt>Peatones</dt><dd>Acerca el mapa para ver sus pasos. Usa el control junto al contador para pausar o reanudar la caminata.</dd>
       </dl>
     </dialog>
   </div>;

@@ -15,7 +15,19 @@ async page => {
   const map = page.getByLabel('Mapa catastral interactivo');
   await map.waitFor();
   await page.waitForFunction(() => (document.querySelector('main canvas')?.width ?? 0) > 500);
-  await page.waitForTimeout(300);
+  const pause = main.getByRole('button', { name: 'Pausar peatones' });
+  const resume = main.getByRole('button', { name: 'Reanudar peatones' });
+  await pause.waitFor();
+  const overlay = page.locator('.walkers-2d');
+  const stamp = () => overlay.evaluate(canvas => canvas.toDataURL());
+  const before = await stamp();
+  await page.waitForTimeout(520);
+  if (before === await stamp()) throw new Error('Los peatones 2D no se desplazaron.');
+  await pause.click();
+  await resume.waitFor();
+  const frozen = await stamp();
+  await page.waitForTimeout(310);
+  if (frozen !== await stamp()) throw new Error('La pausa no detuvo la caminata en 2D.');
   const plain = await map.screenshot();
   await main.getByRole('button', { name: 'Acercar', exact: true }).click();
   await page.waitForTimeout(280);
@@ -35,6 +47,20 @@ async page => {
     await canvas.waitFor({ timeout: 45000 });
     await page.waitForTimeout(400);
     if (await main.getByRole('combobox').count()) throw new Error('El visor conservó los selectores.');
+    if (label === 'Mapa general') {
+      await resume.waitFor();
+      const ready = await canvas.screenshot();
+      await page.waitForTimeout(525);
+      if (!ready.equals(await canvas.screenshot())) throw new Error('La pausa no se conservó al entrar a 3D.');
+      await resume.click();
+      await page.waitForTimeout(1050);
+      if (ready.equals(await canvas.screenshot())) throw new Error('Los peatones 3D no se desplazaron.');
+      await pause.click();
+      await resume.waitFor();
+      await page.waitForTimeout(240);
+    } else if (await main.locator('.walk-controls').count()) {
+      throw new Error('El control peatonal apareció en un catálogo.');
+    }
     const start = await canvas.screenshot();
     const bounds = await canvas.boundingBox();
     const x = bounds.x + bounds.width*.57, y = bounds.y + bounds.height*.55;
@@ -61,8 +87,10 @@ async page => {
   const mobile = await page.context().newPage();
   mobile.on('pageerror', error => failures.push(error.message));
   await mobile.setViewportSize({width:390,height:844});
+  await mobile.emulateMedia({ reducedMotion: 'reduce' });
   await mobile.goto(url);
   await mobile.getByLabel('Mapa catastral interactivo').waitFor();
+  await mobile.getByRole('button',{name:'Reanudar peatones'}).waitFor();
   if (await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw new Error('Desborde horizontal en el mapa móvil.');
   await mobile.getByRole('button',{name:'Catálogo de semáforos y señalización',exact:true}).click();
   await mobile.getByLabel('Explorar escena 3D').waitFor({timeout:45000});
@@ -72,5 +100,5 @@ async page => {
   const files = [...models].sort();
   if (files.join(',') !== 'road_equipment.glb,vehicles.glb,world.glb') throw new Error(`Modelos observados: ${files.join(', ')}`);
   if (failures.length) throw new Error(failures.join('\n'));
-  return { url, sections: 3, models: files, navigation: 'orbit, pan, zoom', mobile: '390 × 844' };
+  return { url, sections: 3, models: files, navigation: 'orbit, pan, zoom', pedestrians: '2D and 3D, motion and pause', mobile: '390 × 844, reduced motion' };
 }
